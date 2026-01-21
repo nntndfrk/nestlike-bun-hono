@@ -1,0 +1,16 @@
+# Lefthook configuration
+# https://github.com/evilmartians/lefthook
+
+pre-commit:
+  parallel: false
+  commands:
+    lint:
+      glob: "*.{ts,json}"
+      run: bun run lint
+      stage_fixed: true
+    
+    build:
+      run: bun run build
+    
+    test:
+      run: bun test
