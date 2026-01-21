@@ -276,7 +276,7 @@ export class Container {
     // Handle useFactory that returns a Promise
     if (registration.useFactory) {
       if (registration.scope === Scope.SINGLETON && registration.instance !== undefined) {
-        return registration.instance;
+        return registration.instance as T;
       }
 
       const dependencies = await Promise.all(

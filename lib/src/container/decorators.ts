@@ -48,7 +48,7 @@ export function Injectable(options: InjectableOptions = {}): ClassDecorator {
  * ```
  */
 export function Inject(token: Token): ParameterDecorator {
-  return (target: object, propertyKey: string | symbol | undefined, parameterIndex: number) => {
+  return (target: object, _propertyKey: string | symbol | undefined, parameterIndex: number) => {
     // Get existing inject metadata or create new array
     const existingMetadata: InjectMetadata[] =
       Reflect.getMetadata(METADATA_KEYS.INJECT, target) || [];
