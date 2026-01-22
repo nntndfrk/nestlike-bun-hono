@@ -1,5 +1,5 @@
 import type { Context } from 'hono';
-import type { HttpMethod } from '../constants';
+import type { HttpMethod, ParamType } from '../constants';
 import type { Type } from '../container';
 
 /**
@@ -45,4 +45,16 @@ export interface ControllerRegistration {
   metadata: ControllerMetadata;
   /** Route metadata for each decorated method */
   routes: RouteMetadata[];
+}
+
+/**
+ * Parameter metadata stored by parameter decorators (@Param, @Query, @Body, etc.)
+ */
+export interface ParamMetadata {
+  /** Parameter index in the method signature */
+  index: number;
+  /** Type of parameter extraction */
+  type: ParamType;
+  /** Optional: specific key to extract (e.g., 'id' for @Param('id')) */
+  name?: string;
 }

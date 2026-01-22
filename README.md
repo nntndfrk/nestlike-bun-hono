@@ -166,7 +166,7 @@ bun run lint:fix
 ## Roadmap
 
 - [x] HTTP Layer (`@Controller`, `@Get`, `@Post`, etc.)
-- [ ] Parameter decorators (`@Body`, `@Param`, `@Query`)
+- [x] Parameter decorators (`@Body`, `@Param`, `@Query`, `@Headers`, `@Req`)
 - [ ] Module system (`@Module`)
 - [ ] Pipes and validation (`@UsePipe`, `ZodValidationPipe`)
 - [ ] Guards and interceptors

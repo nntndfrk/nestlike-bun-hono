@@ -1,9 +1,9 @@
 import { type Context, Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import { HttpMethod } from '../constants';
+import { HttpMethod, ParamType } from '../constants';
 import type { Container, Type } from '../container';
-import { getControllerMetadata, getRoutes, isController } from './decorators';
-import type { ControllerRegistration, RouteMetadata } from './types';
+import { getControllerMetadata, getParamMetadata, getRoutes, isController } from './decorators';
+import type { ControllerRegistration, ParamMetadata, RouteMetadata } from './types';
 
 /**
  * Router that builds a Hono app from registered controllers.
@@ -86,7 +86,7 @@ export class Router {
 
       for (const route of routes) {
         const fullPath = this.joinPaths(metadata.prefix, route.path);
-        const handler = this.createHandler(instance, route);
+        const handler = this.createHandler(instance, route, controller);
 
         // Register route with Hono
         this.registerRoute(app, route.method, fullPath, handler);
@@ -101,8 +101,12 @@ export class Router {
    */
   private createHandler(
     instance: object,
-    route: RouteMetadata
+    route: RouteMetadata,
+    controller: Type
   ): (c: Context) => Response | Promise<Response> {
+    // Get parameter metadata for this method (once, at build time)
+    const paramMetadata = getParamMetadata(controller, route.methodName);
+
     return async (c: Context) => {
       // Get the method from the controller instance
       const method = (instance as Record<string | symbol, unknown>)[route.methodName];
@@ -111,13 +115,93 @@ export class Router {
         throw new Error(`Method ${String(route.methodName)} not found on controller`);
       }
 
-      // Call the controller method
-      // For now, pass the Hono context - we'll add parameter decorators later
-      const result = await method.call(instance, c);
+      // Extract arguments based on parameter decorators
+      const args = await this.extractArguments(c, paramMetadata);
+
+      // Call the controller method with extracted arguments
+      const result = await method.call(instance, ...args);
 
       // Handle different return types
       return this.createResponse(c, result);
     };
+  }
+
+  /**
+   * Extract arguments from the request context based on parameter metadata
+   */
+  private async extractArguments(c: Context, paramMetadata: ParamMetadata[]): Promise<unknown[]> {
+    // If no parameter decorators, pass the context as the first argument (backward compatibility)
+    if (paramMetadata.length === 0) {
+      return [c];
+    }
+
+    // Find the maximum parameter index to determine array size
+    const maxIndex = Math.max(...paramMetadata.map((p) => p.index));
+    const args: unknown[] = new Array(maxIndex + 1).fill(undefined);
+
+    for (const param of paramMetadata) {
+      args[param.index] = await this.extractParam(c, param);
+    }
+
+    return args;
+  }
+
+  /**
+   * Extract a single parameter value from the context
+   */
+  private async extractParam(c: Context, param: ParamMetadata): Promise<unknown> {
+    switch (param.type) {
+      case ParamType.PARAM:
+        // Route parameter (e.g., /:id)
+        if (param.name) {
+          return c.req.param(param.name);
+        }
+        // Return all params as object
+        return c.req.param();
+
+      case ParamType.QUERY:
+        // Query string parameter (e.g., ?page=1)
+        if (param.name) {
+          return c.req.query(param.name);
+        }
+        // Return all query params as object
+        return c.req.query();
+
+      case ParamType.BODY:
+        // Request body (JSON)
+        try {
+          return await c.req.json();
+        } catch {
+          // Return undefined if body is empty or not JSON
+          return undefined;
+        }
+
+      case ParamType.HEADERS:
+        // Request headers
+        if (param.name) {
+          return c.req.header(param.name);
+        }
+        // Return all headers as object
+        return this.getAllHeaders(c);
+
+      case ParamType.REQUEST:
+        // Raw Hono context
+        return c;
+
+      default:
+        return undefined;
+    }
+  }
+
+  /**
+   * Get all headers as a plain object
+   */
+  private getAllHeaders(c: Context): Record<string, string> {
+    const headers: Record<string, string> = {};
+    c.req.raw.headers.forEach((value, key) => {
+      headers[key] = value;
+    });
+    return headers;
   }
 
   /**

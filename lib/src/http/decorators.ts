@@ -1,6 +1,6 @@
 import 'reflect-metadata';
-import { HttpMethod, METADATA_KEYS } from '../constants';
-import type { ControllerOptions, RouteMetadata } from './types';
+import { HttpMethod, METADATA_KEYS, ParamType } from '../constants';
+import type { ControllerOptions, ParamMetadata, RouteMetadata } from './types';
 
 /**
  * Marks a class as a controller.
@@ -159,4 +159,141 @@ export function getControllerMetadata(target: object): { prefix: string } | unde
  */
 export function getRoutes(target: object): RouteMetadata[] {
   return Reflect.getMetadata(METADATA_KEYS.ROUTES, target) || [];
+}
+
+// =============================================================================
+// Parameter Decorators
+// =============================================================================
+
+/**
+ * Creates a parameter decorator for extracting values from the request.
+ *
+ * @param type - Type of parameter extraction (BODY, QUERY, PARAM, etc.)
+ */
+function createParamDecorator(type: ParamType) {
+  return (name?: string): ParameterDecorator => {
+    return (target: object, propertyKey: string | symbol | undefined, parameterIndex: number) => {
+      if (propertyKey === undefined) {
+        throw new Error('Parameter decorators can only be used on method parameters');
+      }
+
+      // Get the metadata key for this specific method
+      const metadataKey = `${METADATA_KEYS.PARAMS}:${String(propertyKey)}`;
+
+      // Get existing params or create new array
+      const existingParams: ParamMetadata[] =
+        Reflect.getMetadata(metadataKey, target.constructor) || [];
+
+      // Add this parameter's metadata
+      existingParams.push({
+        index: parameterIndex,
+        type,
+        name,
+      });
+
+      // Store updated metadata on the class
+      Reflect.defineMetadata(metadataKey, existingParams, target.constructor);
+    };
+  };
+}
+
+/**
+ * Extracts a route parameter from the request.
+ *
+ * @param name - Parameter name to extract. If not provided, returns all params.
+ *
+ * @example
+ * ```typescript
+ * @Get('/:id')
+ * findOne(@Param('id') id: string) {
+ *   return this.service.findOne(id);
+ * }
+ *
+ * @Get('/:category/:id')
+ * find(@Param() params: { category: string; id: string }) {
+ *   return this.service.find(params.category, params.id);
+ * }
+ * ```
+ */
+export const Param = createParamDecorator(ParamType.PARAM);
+
+/**
+ * Extracts query parameters from the request URL.
+ *
+ * @param name - Query parameter name to extract. If not provided, returns all query params.
+ *
+ * @example
+ * ```typescript
+ * @Get()
+ * findAll(@Query('page') page: string, @Query('limit') limit: string) {
+ *   return this.service.findAll({ page, limit });
+ * }
+ *
+ * @Get()
+ * search(@Query() query: { q: string; page?: string }) {
+ *   return this.service.search(query);
+ * }
+ * ```
+ */
+export const Query = createParamDecorator(ParamType.QUERY);
+
+/**
+ * Extracts the request body (parsed as JSON).
+ *
+ * @example
+ * ```typescript
+ * @Post()
+ * create(@Body() data: CreateUserDto) {
+ *   return this.service.create(data);
+ * }
+ * ```
+ */
+export const Body = createParamDecorator(ParamType.BODY);
+
+/**
+ * Extracts headers from the request.
+ *
+ * @param name - Header name to extract. If not provided, returns all headers.
+ *
+ * @example
+ * ```typescript
+ * @Get()
+ * check(@Headers('authorization') auth: string) {
+ *   return this.service.verify(auth);
+ * }
+ *
+ * @Get()
+ * inspect(@Headers() headers: Record<string, string>) {
+ *   return headers;
+ * }
+ * ```
+ */
+export const Headers = createParamDecorator(ParamType.HEADERS);
+
+/**
+ * Injects the raw Hono context object.
+ *
+ * @example
+ * ```typescript
+ * @Get()
+ * handle(@Req() ctx: Context) {
+ *   return ctx.json({ url: ctx.req.url });
+ * }
+ * ```
+ */
+export const Req = createParamDecorator(ParamType.REQUEST);
+
+/**
+ * Helper to get parameter metadata for a specific method
+ *
+ * @param target - Controller class
+ * @param methodName - Method name
+ * @returns Array of parameter metadata sorted by index
+ */
+export function getParamMetadata(target: object, methodName: string | symbol): ParamMetadata[] {
+  const metadataKey = `${METADATA_KEYS.PARAMS}:${String(methodName)}`;
+  const params: ParamMetadata[] = Reflect.getMetadata(metadataKey, target) || [];
+
+  // Sort by parameter index to ensure correct order
+  return params.sort((a, b) => a.index - b.index);
 }

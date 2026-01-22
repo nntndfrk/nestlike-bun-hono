@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import {
+  Body,
   Container,
   Controller,
   Delete,
@@ -7,9 +8,11 @@ import {
   Inject,
   Injectable,
   InjectionToken,
+  Param,
   Patch,
   Post,
   Put,
+  Query,
   Router,
 } from '@nest-bun/core';
 
@@ -125,6 +128,7 @@ class UserService {
 
 /**
  * User controller - handles HTTP requests
+ * Now using parameter decorators for clean, declarative parameter extraction
  */
 @Controller('/users')
 @Injectable()
@@ -132,14 +136,18 @@ class UserController {
   constructor(private userService: UserService) {}
 
   @Get()
-  findAll() {
-    return this.userService.getUsers();
+  findAll(@Query('limit') limit?: string) {
+    const users = this.userService.getUsers();
+    // Optional: limit results if query param provided
+    if (limit) {
+      return users.slice(0, Number.parseInt(limit, 10));
+    }
+    return users;
   }
 
   @Get('/:id')
-  findOne(c: { req: { param: (key: string) => string } }) {
-    const id = Number.parseInt(c.req.param('id'), 10);
-    const user = this.userService.getUser(id);
+  findOne(@Param('id') id: string) {
+    const user = this.userService.getUser(Number.parseInt(id, 10));
     if (!user) {
       return { error: 'User not found', status: 404 };
     }
@@ -147,16 +155,13 @@ class UserController {
   }
 
   @Post()
-  async create(c: { req: { json: () => Promise<Omit<User, 'id'>> } }) {
-    const data = await c.req.json();
+  create(@Body() data: Omit<User, 'id'>) {
     return this.userService.createUser(data);
   }
 
   @Put('/:id')
-  async update(c: { req: { param: (key: string) => string; json: () => Promise<Partial<User>> } }) {
-    const id = Number.parseInt(c.req.param('id'), 10);
-    const data = await c.req.json();
-    const user = this.userService.updateUser(id, data);
+  update(@Param('id') id: string, @Body() data: Partial<User>) {
+    const user = this.userService.updateUser(Number.parseInt(id, 10), data);
     if (!user) {
       return { error: 'User not found', status: 404 };
     }
@@ -164,12 +169,8 @@ class UserController {
   }
 
   @Patch('/:id')
-  async partialUpdate(c: {
-    req: { param: (key: string) => string; json: () => Promise<Partial<User>> };
-  }) {
-    const id = Number.parseInt(c.req.param('id'), 10);
-    const data = await c.req.json();
-    const user = this.userService.updateUser(id, data);
+  partialUpdate(@Param('id') id: string, @Body() data: Partial<User>) {
+    const user = this.userService.updateUser(Number.parseInt(id, 10), data);
     if (!user) {
       return { error: 'User not found', status: 404 };
     }
@@ -177,9 +178,8 @@ class UserController {
   }
 
   @Delete('/:id')
-  remove(c: { req: { param: (key: string) => string } }) {
-    const id = Number.parseInt(c.req.param('id'), 10);
-    const deleted = this.userService.deleteUser(id);
+  remove(@Param('id') id: string) {
+    const deleted = this.userService.deleteUser(Number.parseInt(id, 10));
     if (!deleted) {
       return { error: 'User not found', status: 404 };
     }
