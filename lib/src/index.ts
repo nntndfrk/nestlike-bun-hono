@@ -20,7 +20,8 @@ export {
   InjectionToken,
   isInjectable,
 } from './container';
-
+// Re-export factory
+export { NestFactory } from './factory';
 // Re-export HTTP
 export type {
   ControllerMetadata,
@@ -51,3 +52,6 @@ export {
   Req,
   Router,
 } from './http';
+// Re-export module system
+export type { ModuleMetadata, ModuleOptions } from './module';
+export { getModuleMetadata, isModule, Module, ModuleLoader } from './module';

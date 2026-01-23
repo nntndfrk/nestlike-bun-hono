@@ -1,23 +1,23 @@
 import 'reflect-metadata';
 import {
   Body,
-  Container,
   Controller,
   Delete,
   Get,
   Inject,
   Injectable,
   InjectionToken,
+  Module,
+  NestFactory,
   Param,
   Patch,
   Post,
   Put,
   Query,
-  Router,
 } from '@nest-bun/core';
 
 // =============================================================================
-// Demo: HTTP Layer with Controllers and DI
+// Demo: HTTP Layer with Controllers, DI, and Module System
 // =============================================================================
 
 /**
@@ -36,6 +36,10 @@ const APP_CONFIG = new InjectionToken<{ port: number }>('APP_CONFIG', {
   factory: () => ({ port: 3000 }),
 });
 
+// =============================================================================
+// Shared Module - Provides common services
+// =============================================================================
+
 /**
  * Logger service
  */
@@ -47,6 +51,16 @@ class Logger {
     console.log(`${this.prefix} ${new Date().toISOString()} - ${message}`);
   }
 }
+
+@Module({
+  providers: [Logger],
+  exports: [Logger],
+})
+class SharedModule {}
+
+// =============================================================================
+// User Module - User management feature
+// =============================================================================
 
 /**
  * User repository (simulates database)
@@ -128,7 +142,6 @@ class UserService {
 
 /**
  * User controller - handles HTTP requests
- * Now using parameter decorators for clean, declarative parameter extraction
  */
 @Controller('/users')
 @Injectable()
@@ -138,7 +151,6 @@ class UserController {
   @Get()
   findAll(@Query('limit') limit?: string) {
     const users = this.userService.getUsers();
-    // Optional: limit results if query param provided
     if (limit) {
       return users.slice(0, Number.parseInt(limit, 10));
     }
@@ -187,6 +199,17 @@ class UserController {
   }
 }
 
+@Module({
+  imports: [SharedModule],
+  providers: [UserRepository, UserService],
+  controllers: [UserController],
+})
+class UserModule {}
+
+// =============================================================================
+// Health Module - Health check endpoint
+// =============================================================================
+
 /**
  * Health controller
  */
@@ -205,29 +228,31 @@ class HealthController {
   }
 }
 
+@Module({
+  providers: [{ token: APP_CONFIG, useFactory: () => ({ port: 3000 }) }],
+  controllers: [HealthController],
+})
+class HealthModule {}
+
+// =============================================================================
+// App Module - Root module
+// =============================================================================
+
+@Module({
+  imports: [UserModule, HealthModule],
+})
+class AppModule {}
+
 // =============================================================================
 // Bootstrap
 // =============================================================================
 
 async function main() {
-  console.log('\n🚀 NestBun HTTP Demo\n');
+  console.log('\n🚀 NestBun HTTP Demo (with Modules)\n');
   console.log('='.repeat(50));
 
-  // Create container and router
-  const container = new Container();
-  const router = new Router(container);
-
-  // Register services
-  container.register(Logger);
-  container.register(UserRepository);
-  container.register(UserService);
-
-  // Register controllers
-  router.registerController(UserController);
-  router.registerController(HealthController);
-
-  // Build Hono app
-  const app = router.build();
+  // Create app using NestFactory
+  const { app, container, router } = await NestFactory.createWithContainer(AppModule);
 
   // Get config
   const config = container.resolve(APP_CONFIG);
