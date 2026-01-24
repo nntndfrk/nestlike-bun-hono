@@ -1,15 +1,27 @@
 # NestBun
 
-A minimal NestJS-like framework built with Bun and Hono, featuring IoC/DI, decorators, and a modular architecture.
+A minimal NestJS-like framework built with Bun and Hono, featuring IoC/DI, decorators, HTTP routing, and a modular architecture.
 
 ## Features
 
-- **IoC Container** - Dependency injection with automatic resolution
-- **Decorators** - `@Injectable()`, `@Inject()` for clean DI syntax
+### IoC Container
+- **Dependency Injection** - Automatic constructor injection with `@Injectable()`
 - **InjectionToken** - Type-safe tokens for interface injection
 - **Scopes** - Singleton (default) and Transient lifetime management
 - **Provider Types** - Class, value, factory, and alias providers
 - **Circular Detection** - Automatic circular dependency detection
+
+### HTTP Layer
+- **Controllers** - `@Controller()` decorator with route prefixes
+- **Route Decorators** - `@Get()`, `@Post()`, `@Put()`, `@Patch()`, `@Delete()`, `@Head()`, `@Options()`
+- **Parameter Decorators** - `@Body()`, `@Param()`, `@Query()`, `@Headers()`, `@Req()`
+- **Hono Integration** - Built on the fast Hono framework
+
+### Module System
+- **Modules** - `@Module()` decorator for organizing providers and controllers
+- **Module Imports** - Share providers between modules with imports/exports
+- **NestFactory** - Clean bootstrap API with `NestFactory.create()`
+- **Circular Module Detection** - Prevents circular module dependencies
 
 ## Project Structure
 
@@ -17,12 +29,16 @@ A minimal NestJS-like framework built with Bun and Hono, featuring IoC/DI, decor
 nest-bun/
 ├── lib/                    # @nest-bun/core framework
 │   └── src/
-│       ├── container/      # IoC container & decorators
+│       ├── container/      # IoC container & DI decorators
+│       ├── http/           # Router, controllers & route decorators
+│       ├── module/         # Module system & loader
+│       ├── factory.ts      # NestFactory bootstrap
 │       ├── constants.ts    # Metadata keys, enums
 │       └── index.ts        # Public exports
 ├── app/                    # Demo application
 │   └── src/
-│       └── main.ts         # Usage example
+│       ├── main.ts         # App with modules
+│       └── main.test.ts    # E2E tests
 ├── biome.json              # Linter/formatter config
 └── lefthook.yml            # Git hooks (pre-commit)
 ```
@@ -46,35 +62,98 @@ bun run lint:fix
 
 ## Usage
 
-### Basic DI
+### Module-Based Application (Recommended)
 
 ```typescript
 import 'reflect-metadata';
-import { Container, Injectable, Inject } from '@nest-bun/core';
+import {
+  Module,
+  Controller,
+  Get,
+  Post,
+  Body,
+  Param,
+  Injectable,
+  NestFactory,
+} from '@nest-bun/core';
 
-@Injectable()
-class Logger {
-  log(message: string) {
-    console.log(`[LOG] ${message}`);
-  }
-}
-
+// Service
 @Injectable()
 class UserService {
-  constructor(private logger: Logger) {}
+  private users = [{ id: 1, name: 'John' }];
 
-  getUsers() {
-    this.logger.log('Fetching users');
-    return [{ id: 1, name: 'John' }];
+  findAll() {
+    return this.users;
+  }
+
+  create(data: { name: string }) {
+    const user = { id: this.users.length + 1, ...data };
+    this.users.push(user);
+    return user;
   }
 }
 
-const container = new Container();
-container.register(Logger);
-container.register(UserService);
+// Controller
+@Controller('/users')
+@Injectable()
+class UserController {
+  constructor(private userService: UserService) {}
 
-const userService = container.resolve(UserService);
-userService.getUsers();
+  @Get()
+  findAll() {
+    return this.userService.findAll();
+  }
+
+  @Post()
+  create(@Body() data: { name: string }) {
+    return this.userService.create(data);
+  }
+
+  @Get('/:id')
+  findOne(@Param('id') id: string) {
+    return { id: Number(id) };
+  }
+}
+
+// Module
+@Module({
+  providers: [UserService],
+  controllers: [UserController],
+})
+class AppModule {}
+
+// Bootstrap
+const app = await NestFactory.create(AppModule);
+
+Bun.serve({
+  port: 3000,
+  fetch: app.fetch,
+});
+```
+
+### Module Imports & Exports
+
+```typescript
+// Shared module with exported provider
+@Module({
+  providers: [Logger],
+  exports: [Logger], // Make Logger available to importing modules
+})
+class SharedModule {}
+
+// Feature module importing SharedModule
+@Module({
+  imports: [SharedModule],
+  providers: [UserService], // Can inject Logger here
+  controllers: [UserController],
+})
+class UserModule {}
+
+// Root module
+@Module({
+  imports: [UserModule],
+})
+class AppModule {}
 ```
 
 ### InjectionToken for Interfaces
@@ -105,24 +184,26 @@ class Server {
 ### Provider Types
 
 ```typescript
-// Value provider
-container.register({
-  token: 'API_URL',
-  useValue: 'https://api.example.com',
-});
+@Module({
+  providers: [
+    // Class provider (standard)
+    UserService,
 
-// Factory provider with dependencies
-container.register({
-  token: 'DB_CONNECTION',
-  useFactory: (config: AppConfig) => createConnection(config),
-  inject: [APP_CONFIG],
-});
+    // Value provider
+    { token: 'API_URL', useValue: 'https://api.example.com' },
 
-// Alias provider
-container.register({
-  token: 'LOGGER',
-  useExisting: Logger,
-});
+    // Factory provider with dependencies
+    {
+      token: 'DB_CONNECTION',
+      useFactory: (config: AppConfig) => createConnection(config),
+      inject: [APP_CONFIG],
+    },
+
+    // Alias provider
+    { token: 'LOGGER', useExisting: Logger },
+  ],
+})
+class AppModule {}
 ```
 
 ### Scopes
@@ -137,6 +218,31 @@ class SingletonService {}
 // Transient - new instance each time
 @Injectable({ scope: Scope.TRANSIENT })
 class TransientService {}
+```
+
+### Parameter Decorators
+
+```typescript
+@Controller('/api')
+@Injectable()
+class ApiController {
+  @Post('/data')
+  handleData(
+    @Body() body: any,           // Request body (JSON)
+    @Query('page') page: string, // Query parameter
+    @Headers('auth') auth: string // Header value
+  ) {
+    return { body, page, auth };
+  }
+
+  @Get('/items/:id')
+  getItem(
+    @Param('id') id: string,     // Route parameter
+    @Req() ctx: Context          // Raw Hono context
+  ) {
+    return { id };
+  }
+}
 ```
 
 ## Development
@@ -158,20 +264,22 @@ bun run lint:fix
 ## Tech Stack
 
 - **Runtime**: [Bun](https://bun.sh)
-- **HTTP** (planned): [Hono](https://hono.dev)
+- **HTTP**: [Hono](https://hono.dev)
 - **Decorators**: TypeScript experimental decorators + reflect-metadata
 - **Linter**: [Biome](https://biomejs.dev)
 - **Git Hooks**: [Lefthook](https://github.com/evilmartians/lefthook)
 
 ## Roadmap
 
+- [x] IoC Container with DI
 - [x] HTTP Layer (`@Controller`, `@Get`, `@Post`, etc.)
 - [x] Parameter decorators (`@Body`, `@Param`, `@Query`, `@Headers`, `@Req`)
-- [ ] Module system (`@Module`)
+- [x] Module system (`@Module`, imports/exports)
+- [x] `NestFactory.create()` bootstrap
 - [ ] Pipes and validation (`@UsePipe`, `ZodValidationPipe`)
-- [ ] Guards and interceptors
-- [ ] Exception filters
-- [ ] `NestFactory.create()` bootstrap
+- [ ] Guards (`@UseGuard`, `CanActivate`)
+- [ ] Interceptors (`@UseInterceptor`)
+- [ ] Exception filters (`@Catch`)
 
 ## License
 
