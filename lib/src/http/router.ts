@@ -2,6 +2,9 @@ import { type Context, Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { HttpMethod, ParamType } from '../constants';
 import type { Container, Type } from '../container';
+import { getAllPipesForMethod } from '../pipeline/decorators';
+import type { ArgumentMetadata, PipeTransform, PipeType } from '../pipeline/types';
+import { ValidationError } from '../pipeline/validation.pipe';
 import { getControllerMetadata, getParamMetadata, getRoutes, isController } from './decorators';
 import type { ControllerRegistration, ParamMetadata, RouteMetadata } from './types';
 
@@ -22,8 +25,40 @@ import type { ControllerRegistration, ParamMetadata, RouteMetadata } from './typ
  */
 export class Router {
   private controllers: ControllerRegistration[] = [];
+  private globalPipes: PipeTransform[] = [];
 
   constructor(private container: Container) {}
+
+  /**
+   * Add global pipes that apply to all routes.
+   * Global pipes are executed before controller and method pipes.
+   *
+   * @param pipes - Pipe classes or instances to add globally
+   */
+  useGlobalPipes(...pipes: PipeType[]): this {
+    for (const pipe of pipes) {
+      this.globalPipes.push(this.instantiatePipe(pipe));
+    }
+    return this;
+  }
+
+  /**
+   * Convert a pipe class or instance to an instance.
+   */
+  private instantiatePipe(pipe: PipeType): PipeTransform {
+    // If it's already an instance, return it
+    if (typeof pipe !== 'function') {
+      return pipe;
+    }
+
+    // It's a class, try to resolve from container or instantiate
+    if (this.container.has(pipe)) {
+      return this.container.resolve(pipe);
+    }
+
+    // Instantiate directly (pipes typically don't have dependencies)
+    return new pipe();
+  }
 
   /**
    * Register a controller class.
@@ -107,29 +142,58 @@ export class Router {
     // Get parameter metadata for this method (once, at build time)
     const paramMetadata = getParamMetadata(controller, route.methodName);
 
+    // Collect pipes for this method: global → controller → method
+    const methodPipes = getAllPipesForMethod(controller, route.methodName);
+    const pipes: PipeTransform[] = [
+      ...this.globalPipes,
+      ...methodPipes.map((p) => this.instantiatePipe(p)),
+    ];
+
     return async (c: Context) => {
-      // Get the method from the controller instance
-      const method = (instance as Record<string | symbol, unknown>)[route.methodName];
+      try {
+        // Get the method from the controller instance
+        const method = (instance as Record<string | symbol, unknown>)[route.methodName];
 
-      if (typeof method !== 'function') {
-        throw new Error(`Method ${String(route.methodName)} not found on controller`);
+        if (typeof method !== 'function') {
+          throw new Error(`Method ${String(route.methodName)} not found on controller`);
+        }
+
+        // Extract arguments based on parameter decorators and run through pipes
+        const args = await this.extractArguments(c, paramMetadata, pipes);
+
+        // Call the controller method with extracted arguments
+        const result = await method.call(instance, ...args);
+
+        // Handle different return types
+        return this.createResponse(c, result);
+      } catch (error) {
+        // Handle ValidationError from pipes
+        if (error instanceof ValidationError) {
+          return c.json(
+            {
+              statusCode: 400,
+              message: error.message,
+              errors: error.errors,
+            },
+            400
+          );
+        }
+
+        // Re-throw other errors
+        throw error;
       }
-
-      // Extract arguments based on parameter decorators
-      const args = await this.extractArguments(c, paramMetadata);
-
-      // Call the controller method with extracted arguments
-      const result = await method.call(instance, ...args);
-
-      // Handle different return types
-      return this.createResponse(c, result);
     };
   }
 
   /**
    * Extract arguments from the request context based on parameter metadata
+   * and run them through the pipe chain.
    */
-  private async extractArguments(c: Context, paramMetadata: ParamMetadata[]): Promise<unknown[]> {
+  private async extractArguments(
+    c: Context,
+    paramMetadata: ParamMetadata[],
+    pipes: PipeTransform[]
+  ): Promise<unknown[]> {
     // If no parameter decorators, pass the context as the first argument (backward compatibility)
     if (paramMetadata.length === 0) {
       return [c];
@@ -140,7 +204,23 @@ export class Router {
     const args: unknown[] = new Array(maxIndex + 1).fill(undefined);
 
     for (const param of paramMetadata) {
-      args[param.index] = await this.extractParam(c, param);
+      // Extract raw value
+      let value = await this.extractParam(c, param);
+
+      // Run through pipe chain
+      if (pipes.length > 0) {
+        const metadata: ArgumentMetadata = {
+          type: param.type,
+          data: param.name,
+          metatype: undefined, // Could be enhanced with design:paramtypes metadata
+        };
+
+        for (const pipe of pipes) {
+          value = await pipe.transform(value, metadata);
+        }
+      }
+
+      args[param.index] = value;
     }
 
     return args;

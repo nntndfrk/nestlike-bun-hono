@@ -55,3 +55,25 @@ export {
 // Re-export module system
 export type { ModuleMetadata, ModuleOptions } from './module';
 export { getModuleMetadata, isModule, Module, ModuleLoader } from './module';
+
+// Re-export pipeline (pipes)
+export type {
+  ArgumentMetadata,
+  PipeMetadata,
+  PipeTransform,
+  PipeType,
+  ZodLikeSchema,
+} from './pipeline';
+export {
+  DefaultValuePipe,
+  getAllPipesForMethod,
+  getControllerPipes,
+  getMethodPipes,
+  ParseBoolPipe,
+  ParseFloatPipe,
+  ParseIntPipe,
+  RequiredPipe,
+  UsePipes,
+  ValidationError,
+  ZodValidationPipe,
+} from './pipeline';

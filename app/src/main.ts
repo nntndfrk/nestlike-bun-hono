@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import {
   Body,
   Controller,
+  DefaultValuePipe,
   Delete,
   Get,
   Inject,
@@ -10,11 +11,16 @@ import {
   Module,
   NestFactory,
   Param,
+  ParseIntPipe,
   Patch,
+  type PipeTransform,
   Post,
   Put,
   Query,
+  UsePipes,
+  ZodValidationPipe,
 } from '@nest-bun/core';
+import { z } from 'zod';
 
 // =============================================================================
 // Demo: HTTP Layer with Controllers, DI, and Module System
@@ -235,11 +241,148 @@ class HealthController {
 class HealthModule {}
 
 // =============================================================================
+// Products Module - Demonstrates Pipes feature
+// =============================================================================
+
+/**
+ * Custom pipe that trims string values
+ */
+class TrimPipe implements PipeTransform<string, string> {
+  transform(value: string): string {
+    return typeof value === 'string' ? value.trim() : value;
+  }
+}
+
+/**
+ * Zod schema for product creation
+ */
+const CreateProductSchema = z.object({
+  name: z.string().min(1, 'Name is required'),
+  price: z.number().positive('Price must be positive'),
+  category: z.string().optional(),
+});
+
+type CreateProductDto = z.infer<typeof CreateProductSchema>;
+
+/**
+ * Product entity
+ */
+interface Product {
+  id: number;
+  name: string;
+  price: number;
+  category?: string;
+}
+
+/**
+ * Product service
+ */
+@Injectable()
+class ProductService {
+  private products: Product[] = [
+    { id: 1, name: 'Laptop', price: 999.99, category: 'Electronics' },
+    { id: 2, name: 'Coffee Mug', price: 12.99, category: 'Kitchen' },
+  ];
+  private nextId = 3;
+
+  constructor(private logger: Logger) {}
+
+  findAll(limit?: number): Product[] {
+    this.logger.log(`Finding products (limit: ${limit ?? 'none'})`);
+    return limit ? this.products.slice(0, limit) : this.products;
+  }
+
+  findById(id: number): Product | undefined {
+    this.logger.log(`Finding product by id: ${id}`);
+    return this.products.find((p) => p.id === id);
+  }
+
+  create(data: CreateProductDto): Product {
+    this.logger.log(`Creating product: ${data.name}`);
+    const product: Product = { id: this.nextId++, ...data };
+    this.products.push(product);
+    return product;
+  }
+
+  search(query: string): Product[] {
+    this.logger.log(`Searching products: "${query}"`);
+    const q = query.toLowerCase();
+    return this.products.filter(
+      (p) => p.name.toLowerCase().includes(q) || p.category?.toLowerCase().includes(q)
+    );
+  }
+}
+
+/**
+ * Product controller - demonstrates pipes
+ */
+@Controller('/products')
+@Injectable()
+class ProductController {
+  constructor(private productService: ProductService) {}
+
+  /**
+   * GET /products?limit=10
+   * Uses DefaultValuePipe to provide default limit
+   * Uses ParseIntPipe to convert limit to number
+   */
+  @Get()
+  @UsePipes(new DefaultValuePipe('10'), ParseIntPipe)
+  findAll(@Query('limit') limit: number) {
+    return this.productService.findAll(limit);
+  }
+
+  /**
+   * GET /products/:id
+   * Uses ParseIntPipe to convert id to number
+   */
+  @Get('/:id')
+  @UsePipes(ParseIntPipe)
+  findOne(@Param('id') id: number) {
+    const product = this.productService.findById(id);
+    if (!product) {
+      return { error: 'Product not found', status: 404 };
+    }
+    return product;
+  }
+
+  /**
+   * POST /products
+   * Uses ZodValidationPipe to validate request body
+   */
+  @Post()
+  @UsePipes(new ZodValidationPipe(CreateProductSchema))
+  create(@Body() data: CreateProductDto) {
+    return this.productService.create(data);
+  }
+
+  /**
+   * GET /products/search?q=laptop
+   * Uses TrimPipe to clean up search query
+   */
+  @Get('/search')
+  @UsePipes(TrimPipe)
+  search(@Query('q') query: string) {
+    if (!query) {
+      return { error: 'Search query required', status: 400 };
+    }
+    return this.productService.search(query);
+  }
+}
+
+@Module({
+  imports: [SharedModule],
+  providers: [ProductService],
+  controllers: [ProductController],
+})
+class ProductModule {}
+
+// =============================================================================
 // App Module - Root module
 // =============================================================================
 
 @Module({
-  imports: [UserModule, HealthModule],
+  imports: [UserModule, HealthModule, ProductModule],
 })
 class AppModule {}
 
@@ -274,14 +417,23 @@ async function main() {
   });
 
   console.log('Available endpoints:');
-  console.log('  GET    /health       - Health check');
-  console.log('  GET    /users        - List all users');
-  console.log('  GET    /users/:id    - Get user by ID');
-  console.log('  POST   /users        - Create user');
-  console.log('  PUT    /users/:id    - Update user');
-  console.log('  PATCH  /users/:id    - Partial update');
-  console.log('  DELETE /users/:id    - Delete user');
-  console.log('\nTry: curl http://localhost:3000/users\n');
+  console.log('  GET    /health            - Health check');
+  console.log('  GET    /users             - List all users');
+  console.log('  GET    /users/:id         - Get user by ID');
+  console.log('  POST   /users             - Create user');
+  console.log('  PUT    /users/:id         - Update user');
+  console.log('  PATCH  /users/:id         - Partial update');
+  console.log('  DELETE /users/:id         - Delete user');
+  console.log('  GET    /products          - List products (with pipes)');
+  console.log('  GET    /products/:id      - Get product by ID (ParseIntPipe)');
+  console.log('  POST   /products          - Create product (ZodValidationPipe)');
+  console.log('  GET    /products/search   - Search products (TrimPipe)');
+  console.log('\nTry:');
+  console.log('  curl http://localhost:3000/users');
+  console.log('  curl http://localhost:3000/products?limit=5');
+  console.log(
+    '  curl -X POST http://localhost:3000/products -H "Content-Type: application/json" -d \'{"name":"Widget","price":29.99}\'\n'
+  );
 }
 
 main().catch(console.error);

@@ -23,6 +23,13 @@ A minimal NestJS-like framework built with Bun and Hono, featuring IoC/DI, decor
 - **NestFactory** - Clean bootstrap API with `NestFactory.create()`
 - **Circular Module Detection** - Prevents circular module dependencies
 
+### Pipes
+- **Validation Pipes** - `@UsePipes()` decorator for method/controller/global levels
+- **Built-in Pipes** - `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `RequiredPipe`, `DefaultValuePipe`
+- **Zod Integration** - `ZodValidationPipe` for schema-based validation
+- **Custom Pipes** - Implement `PipeTransform` interface for custom logic
+- **Execution Order** - Global → Controller → Method pipe chain
+
 ## Project Structure
 
 ```
@@ -32,12 +39,13 @@ nest-bun/
 │       ├── container/      # IoC container & DI decorators
 │       ├── http/           # Router, controllers & route decorators
 │       ├── module/         # Module system & loader
+│       ├── pipeline/       # Pipes for validation & transformation
 │       ├── factory.ts      # NestFactory bootstrap
 │       ├── constants.ts    # Metadata keys, enums
 │       └── index.ts        # Public exports
 ├── app/                    # Demo application
 │   └── src/
-│       ├── main.ts         # App with modules
+│       ├── main.ts         # App with modules & pipes
 │       └── main.test.ts    # E2E tests
 ├── biome.json              # Linter/formatter config
 └── lefthook.yml            # Git hooks (pre-commit)
@@ -245,6 +253,79 @@ class ApiController {
 }
 ```
 
+### Pipes (Validation & Transformation)
+
+```typescript
+import {
+  UsePipes,
+  ParseIntPipe,
+  ParseBoolPipe,
+  DefaultValuePipe,
+  ZodValidationPipe,
+  PipeTransform,
+  ArgumentMetadata,
+} from '@nest-bun/core';
+import { z } from 'zod';
+
+// Using built-in pipes
+@Controller('/products')
+@Injectable()
+class ProductController {
+  @Get()
+  @UsePipes(new DefaultValuePipe('10'))
+  findAll(@Query('limit') limit: string) {
+    return { limit }; // defaults to '10' if not provided
+  }
+
+  @Get('/:id')
+  @UsePipes(ParseIntPipe)
+  findOne(@Param('id') id: number) {
+    return { id, type: typeof id }; // id is now a number
+  }
+
+  @Get('/active')
+  @UsePipes(ParseBoolPipe)
+  findActive(@Query('active') active: boolean) {
+    return { active }; // 'true'/'1'/'yes' → true
+  }
+}
+
+// Using ZodValidationPipe
+const CreateProductSchema = z.object({
+  name: z.string().min(1),
+  price: z.number().positive(),
+  category: z.string().optional(),
+});
+
+@Controller('/products')
+@Injectable()
+class ProductController {
+  @Post()
+  @UsePipes(new ZodValidationPipe(CreateProductSchema))
+  create(@Body() data: z.infer<typeof CreateProductSchema>) {
+    return data; // validated and typed!
+  }
+}
+
+// Custom pipe
+class TrimPipe implements PipeTransform<string, string> {
+  transform(value: string, metadata: ArgumentMetadata): string {
+    return value?.trim();
+  }
+}
+
+// Controller-level pipes (apply to all methods)
+@Controller('/items')
+@UsePipes(TrimPipe)
+@Injectable()
+class ItemController {
+  @Get()
+  find(@Query('q') query: string) {
+    return { query }; // automatically trimmed
+  }
+}
+```
+
 ## Development
 
 ```bash
@@ -276,7 +357,7 @@ bun run lint:fix
 - [x] Parameter decorators (`@Body`, `@Param`, `@Query`, `@Headers`, `@Req`)
 - [x] Module system (`@Module`, imports/exports)
 - [x] `NestFactory.create()` bootstrap
-- [ ] Pipes and validation (`@UsePipe`, `ZodValidationPipe`)
+- [x] Pipes and validation (`@UsePipes`, `ZodValidationPipe`, built-in pipes)
 - [ ] Guards (`@UseGuard`, `CanActivate`)
 - [ ] Interceptors (`@UseInterceptor`)
 - [ ] Exception filters (`@Catch`)
