@@ -2,20 +2,26 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import 'reflect-metadata';
 import type { App } from '@nest-bun/core';
 import {
+  BadRequestException,
   Body,
+  Catch,
   Container,
   Controller,
   Delete,
+  type ExceptionFilter,
+  type ExecutionContext,
   Get,
   Inject,
   Injectable,
   InjectionToken,
+  NotFoundException,
   Param,
   Patch,
   Post,
   Put,
   Query,
   Router,
+  UseFilters,
 } from '@nest-bun/core';
 
 // =============================================================================
@@ -734,6 +740,172 @@ describe('E2E: Demo Application', () => {
       const user = await res.json();
       expect(user.name).toBe('');
       expect(user.email).toBe('');
+    });
+  });
+});
+
+// =============================================================================
+// E2E Tests for Exception Handling
+// =============================================================================
+
+describe('E2E: Exception Handling', () => {
+  let app: App;
+  let container: Container;
+
+  // Custom exception filter for testing
+  @Catch(NotFoundException)
+  class TestNotFoundFilter implements ExceptionFilter<NotFoundException> {
+    catch(exception: NotFoundException, _context: ExecutionContext) {
+      return {
+        status: 404,
+        customError: true,
+        message: exception.message,
+      };
+    }
+  }
+
+  // Controller that uses HttpExceptions
+  @Controller('/items')
+  @Injectable()
+  @UseFilters(TestNotFoundFilter)
+  class ItemController {
+    private items = [
+      { id: 1, name: 'Item One' },
+      { id: 2, name: 'Item Two' },
+    ];
+
+    @Get()
+    findAll() {
+      return this.items;
+    }
+
+    @Get('/:id')
+    findOne(@Param('id') id: string) {
+      const item = this.items.find((i) => i.id === Number.parseInt(id, 10));
+      if (!item) {
+        throw new NotFoundException(`Item with id ${id} not found`);
+      }
+      return item;
+    }
+
+    @Post()
+    create(@Body() data: { name: string }) {
+      if (!data.name) {
+        throw new BadRequestException('Name is required');
+      }
+      const item = { id: this.items.length + 1, name: data.name };
+      this.items.push(item);
+      return item;
+    }
+  }
+
+  beforeEach(() => {
+    container = new Container();
+    const router = new Router(container);
+    router.registerController(ItemController);
+    app = router.build();
+  });
+
+  describe('NotFoundException', () => {
+    test('should return custom 404 response from filter', async () => {
+      const res = await app.request('/items/999');
+
+      expect(res.status).toBe(404);
+      const body = await res.json();
+      expect(body.customError).toBe(true);
+      expect(body.message).toBe('Item with id 999 not found');
+    });
+
+    test('should return successful response for existing item', async () => {
+      const res = await app.request('/items/1');
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.id).toBe(1);
+      expect(body.name).toBe('Item One');
+    });
+  });
+
+  describe('BadRequestException', () => {
+    test('should return 400 for BadRequestException', async () => {
+      const res = await app.request('/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.statusCode).toBe(400);
+      expect(body.message).toBe('Name is required');
+    });
+
+    test('should create item with valid data', async () => {
+      const res = await app.request('/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'New Item' }),
+      });
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.name).toBe('New Item');
+    });
+  });
+
+  describe('Default Error Handling', () => {
+    // Controller that throws generic errors
+    @Controller('/errors')
+    @Injectable()
+    class ErrorController {
+      @Get('/generic')
+      throwGeneric() {
+        throw new Error('Something went wrong');
+      }
+
+      @Get('/not-found')
+      throwNotFound() {
+        throw new NotFoundException('Resource not found');
+      }
+
+      @Get('/bad-request')
+      throwBadRequest() {
+        throw new BadRequestException('Invalid input');
+      }
+    }
+
+    beforeEach(() => {
+      container = new Container();
+      const router = new Router(container);
+      router.registerController(ErrorController);
+      app = router.build();
+    });
+
+    test('should return 500 for generic errors', async () => {
+      const res = await app.request('/errors/generic');
+
+      expect(res.status).toBe(500);
+      const body = await res.json();
+      expect(body.statusCode).toBe(500);
+      expect(body.message).toBe('Internal Server Error');
+    });
+
+    test('should return 404 for NotFoundException with default handler', async () => {
+      const res = await app.request('/errors/not-found');
+
+      expect(res.status).toBe(404);
+      const body = await res.json();
+      expect(body.statusCode).toBe(404);
+      expect(body.message).toBe('Resource not found');
+    });
+
+    test('should return 400 for BadRequestException with default handler', async () => {
+      const res = await app.request('/errors/bad-request');
+
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.statusCode).toBe(400);
+      expect(body.message).toBe('Invalid input');
     });
   });
 });

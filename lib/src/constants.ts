@@ -30,6 +30,7 @@ export const METADATA_KEYS = {
   GUARDS: 'nestbun:guards',
   INTERCEPTORS: 'nestbun:interceptors',
   FILTERS: 'nestbun:filters',
+  CATCH: 'nestbun:catch',
 } as const;
 
 /**

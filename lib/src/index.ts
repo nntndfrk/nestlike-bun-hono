@@ -20,8 +20,33 @@ export {
   InjectionToken,
   isInjectable,
 } from './container';
+
+// Re-export errors (HTTP exceptions)
+export {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  GatewayTimeoutException,
+  GoneException,
+  HttpException,
+  InternalServerErrorException,
+  MethodNotAllowedException,
+  NotAcceptableException,
+  NotFoundException,
+  NotImplementedException,
+  PayloadTooLargeException,
+  RequestTimeoutException,
+  ServiceUnavailableException,
+  TooManyRequestsException,
+  UnauthorizedException,
+  UnprocessableEntityException,
+  UnsupportedMediaTypeException,
+} from './errors';
+
 // Re-export factory
 export { NestFactory } from './factory';
+
 // Re-export HTTP
 export type {
   ControllerMetadata,
@@ -52,17 +77,20 @@ export {
   Req,
   Router,
 } from './http';
+
 // Re-export module system
 export type { ModuleMetadata, ModuleOptions } from './module';
 export { getModuleMetadata, isModule, Module, ModuleLoader } from './module';
-// Re-export pipeline (pipes)
-// Re-export pipeline (guards)
-// Re-export pipeline (interceptors)
+
+// Re-export pipeline (pipes, guards, interceptors, filters)
 export type {
   ArgumentMetadata,
   CallHandler,
   CanActivate,
+  ExceptionFilter,
   ExecutionContext,
+  FilterMetadata,
+  FilterType,
   GuardMetadata,
   GuardType,
   InterceptorMetadata,
@@ -74,20 +102,29 @@ export type {
   ZodLikeSchema,
 } from './pipeline';
 export {
+  AllExceptionsFilter,
+  Catch,
   DefaultValuePipe,
+  getAllFiltersForMethod,
   getAllGuardsForMethod,
   getAllInterceptorsForMethod,
   getAllPipesForMethod,
+  getCatchTypes,
+  getControllerFilters,
   getControllerGuards,
   getControllerInterceptors,
   getControllerPipes,
+  getMethodFilters,
   getMethodGuards,
   getMethodInterceptors,
   getMethodPipes,
+  instantiateFilter,
   ParseBoolPipe,
   ParseFloatPipe,
   ParseIntPipe,
   RequiredPipe,
+  shouldFilterCatch,
+  UseFilters,
   UseGuards,
   UseInterceptors,
   UsePipes,

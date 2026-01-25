@@ -42,6 +42,13 @@ A minimal NestJS-like framework built with Bun and Hono, featuring IoC/DI, decor
 - **Response Transformation** - Wrap, modify, or cache responses
 - **Onion Pattern** - Interceptors wrap each other in execution order
 
+### Exception Handling
+- **HttpException Hierarchy** - `HttpException`, `NotFoundException`, `BadRequestException`, etc.
+- **Exception Filters** - `@UseFilters()` decorator with `ExceptionFilter` interface
+- **@Catch Decorator** - Specify which exceptions a filter handles
+- **Built-in Filter** - `AllExceptionsFilter` for consistent error responses
+- **Filter Execution Order** - Method → Controller → Global
+
 ## Project Structure
 
 ```
@@ -473,17 +480,122 @@ class ApiController {
 }
 ```
 
+### Exception Handling
+
+```typescript
+import {
+  UseFilters,
+  Catch,
+  ExceptionFilter,
+  ExecutionContext,
+  HttpException,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  AllExceptionsFilter,
+  Controller,
+  Get,
+  Injectable,
+} from '@nest-bun/core';
+
+// Custom exception filter for NotFoundException
+@Catch(NotFoundException)
+class NotFoundFilter implements ExceptionFilter<NotFoundException> {
+  catch(exception: NotFoundException, context: ExecutionContext) {
+    const request = context.getRequest();
+    return {
+      statusCode: 404,
+      error: 'Not Found',
+      message: exception.message,
+      path: new URL(request.url).pathname,
+      timestamp: new Date().toISOString(),
+    };
+  }
+}
+
+// Filter that catches all HttpExceptions
+@Catch(HttpException)
+class HttpExceptionFilter implements ExceptionFilter<HttpException> {
+  catch(exception: HttpException, context: ExecutionContext) {
+    return {
+      statusCode: exception.getStatus(),
+      message: exception.message,
+    };
+  }
+}
+
+// Filter that catches all exceptions (no arguments to @Catch)
+@Catch()
+class AllExceptionsFilter implements ExceptionFilter {
+  catch(exception: unknown, context: ExecutionContext) {
+    if (exception instanceof HttpException) {
+      return exception.getResponse();
+    }
+    return { statusCode: 500, message: 'Internal Server Error' };
+  }
+}
+
+// Apply filters to controller
+@Controller('/users')
+@UseFilters(NotFoundFilter)
+@Injectable()
+class UserController {
+  @Get('/:id')
+  findOne(@Param('id') id: string) {
+    const user = this.findUser(id);
+    if (!user) {
+      throw new NotFoundException(`User ${id} not found`);
+    }
+    return user;
+  }
+
+  @Post()
+  create(@Body() data: CreateUserDto) {
+    if (!data.email) {
+      throw new BadRequestException('Email is required');
+    }
+    return this.createUser(data);
+  }
+}
+
+// Available HTTP exceptions:
+// - BadRequestException (400)
+// - UnauthorizedException (401)
+// - ForbiddenException (403)
+// - NotFoundException (404)
+// - MethodNotAllowedException (405)
+// - ConflictException (409)
+// - UnprocessableEntityException (422)
+// - InternalServerErrorException (500)
+// - ServiceUnavailableException (503)
+// ... and more
+
+// Guards that return false throw ForbiddenException automatically
+class AuthGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.getRequest();
+    const token = request.headers.get('authorization');
+    return !!token; // Returns false → throws ForbiddenException
+  }
+}
+
+// Global filters
+const { router } = await NestFactory.createWithContainer(AppModule);
+router.useGlobalFilters(new AllExceptionsFilter());
+```
+
 ### Execution Order
 
 The complete request pipeline executes in this order:
 
 ```
 Request
-  → Guards (global → controller → method) - fail-fast on deny
+  → Guards (global → controller → method) - fail-fast on deny (throws ForbiddenException)
   → Interceptors before (global → controller → method)
   → Pipes (global → controller → method)
   → Handler
   → Interceptors after (method → controller → global)
+  → Exception Filters (method → controller → global) - if error thrown
   → Response
 ```
 
@@ -521,7 +633,7 @@ bun run lint:fix
 - [x] Pipes and validation (`@UsePipes`, `ZodValidationPipe`, built-in pipes)
 - [x] Guards (`@UseGuards`, `CanActivate`, `ExecutionContext`)
 - [x] Interceptors (`@UseInterceptors`, `NestInterceptor`, `CallHandler`)
-- [ ] Exception filters (`@Catch`, `ExceptionFilter`)
+- [x] Exception filters (`@UseFilters`, `@Catch`, `ExceptionFilter`, `HttpException`)
 
 ## License
 

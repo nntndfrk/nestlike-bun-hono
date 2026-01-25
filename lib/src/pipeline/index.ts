@@ -15,6 +15,19 @@ export {
   UseInterceptors,
   UsePipes,
 } from './decorators';
+// Exception Filters
+export type { ExceptionFilter, FilterMetadata, FilterType } from './filter';
+export {
+  AllExceptionsFilter,
+  Catch,
+  getAllFiltersForMethod,
+  getCatchTypes,
+  getControllerFilters,
+  getMethodFilters,
+  instantiateFilter,
+  shouldFilterCatch,
+  UseFilters,
+} from './filter';
 export type {
   ArgumentMetadata,
   CallHandler,

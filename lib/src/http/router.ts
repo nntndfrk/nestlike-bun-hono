@@ -2,11 +2,18 @@ import { type Context, Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { HttpMethod, ParamType } from '../constants';
 import type { Container, Type } from '../container';
+import { ForbiddenException, HttpException } from '../errors';
 import {
   getAllGuardsForMethod,
   getAllInterceptorsForMethod,
   getAllPipesForMethod,
 } from '../pipeline/decorators';
+import {
+  type ExceptionFilter,
+  type FilterType,
+  getAllFiltersForMethod,
+  shouldFilterCatch,
+} from '../pipeline/filter';
 import type {
   ArgumentMetadata,
   CallHandler,
@@ -42,6 +49,7 @@ export class Router {
   private globalPipes: PipeTransform[] = [];
   private globalGuards: CanActivate[] = [];
   private globalInterceptors: NestInterceptor[] = [];
+  private globalFilters: ExceptionFilter[] = [];
 
   constructor(private container: Container) {}
 
@@ -80,6 +88,19 @@ export class Router {
   useGlobalInterceptors(...interceptors: InterceptorType[]): this {
     for (const interceptor of interceptors) {
       this.globalInterceptors.push(this.instantiateInterceptor(interceptor));
+    }
+    return this;
+  }
+
+  /**
+   * Add global exception filters that apply to all routes.
+   * Global filters are executed after method and controller filters.
+   *
+   * @param filters - Filter classes or instances to add globally
+   */
+  useGlobalFilters(...filters: FilterType[]): this {
+    for (const filter of filters) {
+      this.globalFilters.push(this.instantiateFilter(filter));
     }
     return this;
   }
@@ -136,6 +157,24 @@ export class Router {
 
     // Instantiate directly
     return new interceptor();
+  }
+
+  /**
+   * Convert a filter class or instance to an instance.
+   */
+  private instantiateFilter(filter: FilterType): ExceptionFilter {
+    // If it's already an instance, return it
+    if (typeof filter !== 'function') {
+      return filter;
+    }
+
+    // It's a class, try to resolve from container or instantiate
+    if (this.container.has(filter)) {
+      return this.container.resolve(filter);
+    }
+
+    // Instantiate directly
+    return new filter();
   }
 
   /**
@@ -286,16 +325,25 @@ export class Router {
       ...methodInterceptors.map((i) => this.instantiateInterceptor(i)),
     ];
 
-    return async (c: Context) => {
-      try {
-        // Create execution context
-        const executionContext = this.createExecutionContext(c, controller, route);
+    // Collect filters for this method: method → controller → global
+    // (closest to handler first)
+    const methodFilters = getAllFiltersForMethod(controller, route.methodName);
+    const filters: ExceptionFilter[] = [
+      ...methodFilters.map((f) => this.instantiateFilter(f)),
+      ...this.globalFilters,
+    ];
 
+    return async (c: Context) => {
+      // Create execution context (needed for both success and error paths)
+      const executionContext = this.createExecutionContext(c, controller, route);
+
+      try {
         // 1. Run guards (fail-fast)
         for (const guard of guards) {
           const canActivate = await guard.canActivate(executionContext);
           if (!canActivate) {
-            return c.json({ statusCode: 403, message: 'Forbidden' }, 403);
+            // Throw ForbiddenException so it can be caught by exception filters
+            throw new ForbiddenException();
           }
         }
 
@@ -321,7 +369,27 @@ export class Router {
         // Handle different return types
         return this.createResponse(c, result);
       } catch (error) {
-        // Handle ValidationError from pipes
+        // Run through exception filter chain
+        for (const filter of filters) {
+          if (shouldFilterCatch(filter, error)) {
+            try {
+              const result = await filter.catch(error, executionContext);
+              return this.createResponse(c, result);
+            } catch {
+              // Filter threw an error - continue to next filter or default handling
+              break;
+            }
+          }
+        }
+
+        // Default handling for HttpException (if no filter caught it)
+        if (error instanceof HttpException) {
+          const response = error.getResponse();
+          const status = error.getStatus() as ContentfulStatusCode;
+          return c.json(response, status);
+        }
+
+        // Default handling for ValidationError from pipes
         if (error instanceof ValidationError) {
           return c.json(
             {
@@ -333,8 +401,14 @@ export class Router {
           );
         }
 
-        // Re-throw other errors
-        throw error;
+        // Default handling for unknown errors - return 500
+        return c.json(
+          {
+            statusCode: 500,
+            message: 'Internal Server Error',
+          },
+          500
+        );
       }
     };
   }

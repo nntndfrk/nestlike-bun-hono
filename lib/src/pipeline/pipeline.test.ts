@@ -5,6 +5,12 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 
 import { ParamType } from '../constants';
 import { Container } from '../container';
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  NotFoundException,
+} from '../errors';
 import { Body, Controller, Get, Post, Query } from '../http/decorators';
 import { Router } from '../http/router';
 import {
@@ -21,6 +27,16 @@ import {
   getMethodInterceptors,
   getMethodPipes,
 } from './decorators';
+import {
+  Catch,
+  type ExceptionFilter,
+  UseFilters,
+  getAllFiltersForMethod,
+  getControllerFilters,
+  getMethodFilters,
+  getCatchTypes,
+  shouldFilterCatch,
+} from './filter';
 import type {
   ArgumentMetadata,
   CallHandler,
@@ -1467,5 +1483,674 @@ describe('Combined Guards, Interceptors, and Pipes', () => {
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.message).toContain('Validation failed');
+  });
+});
+
+// =============================================================================
+// Tests: Exception Filters
+// =============================================================================
+
+describe('Exception Filters', () => {
+  describe('@Catch decorator', () => {
+    test('should store catch types on filter class', () => {
+      @Catch(NotFoundException)
+      class NotFoundFilter implements ExceptionFilter {
+        catch(exception: NotFoundException) {
+          return { error: exception.message };
+        }
+      }
+
+      const types = getCatchTypes(NotFoundFilter);
+      expect(types).toEqual([NotFoundException]);
+    });
+
+    test('should support multiple exception types', () => {
+      @Catch(NotFoundException, BadRequestException)
+      class MultiFilter implements ExceptionFilter {
+        catch(exception: HttpException) {
+          return { error: exception.message };
+        }
+      }
+
+      const types = getCatchTypes(MultiFilter);
+      expect(types).toEqual([NotFoundException, BadRequestException]);
+    });
+
+    test('should return empty array when catching all exceptions', () => {
+      @Catch()
+      class AllExceptionsFilter implements ExceptionFilter {
+        catch() {
+          return { error: 'Something went wrong' };
+        }
+      }
+
+      const types = getCatchTypes(AllExceptionsFilter);
+      expect(types).toEqual([]);
+    });
+  });
+
+  describe('shouldFilterCatch', () => {
+    test('should return true when filter catches the exception type', () => {
+      @Catch(NotFoundException)
+      class NotFoundFilter implements ExceptionFilter {
+        catch() {
+          return {};
+        }
+      }
+
+      const filter = new NotFoundFilter();
+      expect(shouldFilterCatch(filter, new NotFoundException())).toBe(true);
+    });
+
+    test('should return false when filter does not catch the exception type', () => {
+      @Catch(NotFoundException)
+      class NotFoundFilter implements ExceptionFilter {
+        catch() {
+          return {};
+        }
+      }
+
+      const filter = new NotFoundFilter();
+      expect(shouldFilterCatch(filter, new BadRequestException())).toBe(false);
+    });
+
+    test('should return true when filter catches all exceptions (empty @Catch)', () => {
+      @Catch()
+      class AllFilter implements ExceptionFilter {
+        catch() {
+          return {};
+        }
+      }
+
+      const filter = new AllFilter();
+      expect(shouldFilterCatch(filter, new NotFoundException())).toBe(true);
+      expect(shouldFilterCatch(filter, new BadRequestException())).toBe(true);
+      expect(shouldFilterCatch(filter, new Error('any error'))).toBe(true);
+    });
+
+    test('should work with filter class (not instance)', () => {
+      @Catch(NotFoundException)
+      class NotFoundFilter implements ExceptionFilter {
+        catch() {
+          return {};
+        }
+      }
+
+      expect(shouldFilterCatch(NotFoundFilter, new NotFoundException())).toBe(true);
+      expect(shouldFilterCatch(NotFoundFilter, new BadRequestException())).toBe(false);
+    });
+  });
+
+  describe('@UseFilters decorator', () => {
+    test('should store filters at method level', () => {
+      class TestFilter implements ExceptionFilter {
+        catch() {
+          return {};
+        }
+      }
+
+      @Controller('/test')
+      class TestController {
+        @UseFilters(TestFilter)
+        @Get()
+        findAll() {
+          return [];
+        }
+      }
+
+      const filters = getMethodFilters(TestController, 'findAll');
+      expect(filters).toHaveLength(1);
+      expect(filters[0]).toBe(TestFilter);
+    });
+
+    test('should store filters at controller level', () => {
+      class TestFilter implements ExceptionFilter {
+        catch() {
+          return {};
+        }
+      }
+
+      @UseFilters(TestFilter)
+      @Controller('/test')
+      class TestController {
+        @Get()
+        findAll() {
+          return [];
+        }
+      }
+
+      const filters = getControllerFilters(TestController);
+      expect(filters).toHaveLength(1);
+      expect(filters[0]).toBe(TestFilter);
+    });
+
+    test('should support filter instances', () => {
+      class TestFilter implements ExceptionFilter {
+        constructor(public message: string) {}
+        catch() {
+          return { message: this.message };
+        }
+      }
+
+      const filterInstance = new TestFilter('custom message');
+
+      @Controller('/test')
+      class TestController {
+        @UseFilters(filterInstance)
+        @Get()
+        findAll() {
+          return [];
+        }
+      }
+
+      const filters = getMethodFilters(TestController, 'findAll');
+      expect(filters).toHaveLength(1);
+      expect(filters[0]).toBe(filterInstance);
+      expect((filters[0] as TestFilter).message).toBe('custom message');
+    });
+
+    test('should support multiple filters', () => {
+      class Filter1 implements ExceptionFilter {
+        catch() {
+          return {};
+        }
+      }
+      class Filter2 implements ExceptionFilter {
+        catch() {
+          return {};
+        }
+      }
+
+      @Controller('/test')
+      class TestController {
+        @UseFilters(Filter1, Filter2)
+        @Get()
+        findAll() {
+          return [];
+        }
+      }
+
+      const filters = getMethodFilters(TestController, 'findAll');
+      expect(filters).toHaveLength(2);
+      expect(filters[0]).toBe(Filter1);
+      expect(filters[1]).toBe(Filter2);
+    });
+  });
+
+  describe('getAllFiltersForMethod', () => {
+    test('should return method filters first, then controller filters', () => {
+      class MethodFilter implements ExceptionFilter {
+        catch() {
+          return {};
+        }
+      }
+      class ControllerFilter implements ExceptionFilter {
+        catch() {
+          return {};
+        }
+      }
+
+      @UseFilters(ControllerFilter)
+      @Controller('/test')
+      class TestController {
+        @UseFilters(MethodFilter)
+        @Get()
+        findAll() {
+          return [];
+        }
+      }
+
+      const filters = getAllFiltersForMethod(TestController, 'findAll');
+      expect(filters).toHaveLength(2);
+      // Method filters first (closest to handler)
+      expect(filters[0]).toBe(MethodFilter);
+      expect(filters[1]).toBe(ControllerFilter);
+    });
+  });
+});
+
+// =============================================================================
+// Tests: Exception Filter HTTP Integration
+// =============================================================================
+
+describe('Exception Filter HTTP Integration', () => {
+  let container: Container;
+  let router: Router;
+
+  beforeEach(() => {
+    container = new Container();
+    router = new Router(container);
+  });
+
+  test('should handle HttpException with default handler', async () => {
+    @Controller('/test')
+    class TestController {
+      @Get()
+      findAll() {
+        throw new NotFoundException('Resource not found');
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+    const body = await res.json();
+
+    expect(res.status).toBe(404);
+    expect(body.statusCode).toBe(404);
+    expect(body.message).toBe('Resource not found');
+  });
+
+  test('should handle BadRequestException', async () => {
+    @Controller('/test')
+    class TestController {
+      @Get()
+      findAll() {
+        throw new BadRequestException('Invalid input');
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+    const body = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(body.statusCode).toBe(400);
+    expect(body.message).toBe('Invalid input');
+  });
+
+  test('should handle HttpException with custom response', async () => {
+    @Controller('/test')
+    class TestController {
+      @Get()
+      findAll() {
+        throw new BadRequestException('Validation failed', {
+          statusCode: 400,
+          message: 'Validation failed',
+          errors: ['email is required', 'name is too short'],
+        });
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+    const body = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(body.errors).toEqual(['email is required', 'name is too short']);
+  });
+
+  test('should use exception filter to catch HttpException', async () => {
+    @Catch(NotFoundException)
+    class NotFoundFilter implements ExceptionFilter<NotFoundException> {
+      catch(exception: NotFoundException) {
+        return {
+          status: 404,
+          error: 'Custom not found',
+          originalMessage: exception.message,
+        };
+      }
+    }
+
+    @Controller('/test')
+    class TestController {
+      @UseFilters(NotFoundFilter)
+      @Get()
+      findAll() {
+        throw new NotFoundException('User not found');
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+    const body = await res.json();
+
+    expect(res.status).toBe(404);
+    expect(body.error).toBe('Custom not found');
+    expect(body.originalMessage).toBe('User not found');
+  });
+
+  test('should use controller-level filter', async () => {
+    @Catch(HttpException)
+    class HttpExceptionFilter implements ExceptionFilter<HttpException> {
+      catch(exception: HttpException) {
+        return {
+          status: exception.getStatus(),
+          customError: true,
+          message: exception.message,
+        };
+      }
+    }
+
+    @UseFilters(HttpExceptionFilter)
+    @Controller('/test')
+    class TestController {
+      @Get()
+      findAll() {
+        throw new NotFoundException('Not found');
+      }
+
+      @Get('/other')
+      other() {
+        throw new BadRequestException('Bad request');
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res1 = await app.request('/test');
+    const body1 = await res1.json();
+    expect(res1.status).toBe(404);
+    expect(body1.customError).toBe(true);
+    expect(body1.message).toBe('Not found');
+
+    const res2 = await app.request('/test/other');
+    const body2 = await res2.json();
+    expect(res2.status).toBe(400);
+    expect(body2.customError).toBe(true);
+    expect(body2.message).toBe('Bad request');
+  });
+
+  test('should use global filter', async () => {
+    @Catch()
+    class GlobalFilter implements ExceptionFilter {
+      catch(exception: unknown) {
+        const httpException = exception instanceof HttpException ? exception : null;
+        return {
+          status: httpException?.getStatus() ?? 500,
+          globallyHandled: true,
+          message: httpException?.message ?? 'Unknown error',
+        };
+      }
+    }
+
+    @Controller('/test')
+    class TestController {
+      @Get()
+      findAll() {
+        throw new NotFoundException('Not found');
+      }
+    }
+
+    router.useGlobalFilters(new GlobalFilter());
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+    const body = await res.json();
+
+    expect(res.status).toBe(404);
+    expect(body.globallyHandled).toBe(true);
+    expect(body.message).toBe('Not found');
+  });
+
+  test('should execute filters in order: method -> controller -> global', async () => {
+    const order: string[] = [];
+
+    @Catch(BadRequestException)
+    class MethodFilter implements ExceptionFilter {
+      catch(exception: BadRequestException) {
+        order.push('method');
+        return { status: 400, handledBy: 'method' };
+      }
+    }
+
+    @Catch(NotFoundException)
+    class ControllerFilter implements ExceptionFilter {
+      catch(exception: NotFoundException) {
+        order.push('controller');
+        return { status: 404, handledBy: 'controller' };
+      }
+    }
+
+    @Catch()
+    class GlobalFilter implements ExceptionFilter {
+      catch() {
+        order.push('global');
+        return { status: 500, handledBy: 'global' };
+      }
+    }
+
+    @UseFilters(ControllerFilter)
+    @Controller('/test')
+    class TestController {
+      @UseFilters(MethodFilter)
+      @Get('/bad')
+      badRequest() {
+        throw new BadRequestException();
+      }
+
+      @UseFilters(MethodFilter)
+      @Get('/notfound')
+      notFound() {
+        throw new NotFoundException();
+      }
+
+      @Get('/other')
+      other() {
+        throw new ForbiddenException();
+      }
+    }
+
+    router.useGlobalFilters(new GlobalFilter());
+    router.registerController(TestController);
+    const app = router.build();
+
+    // Method filter should handle BadRequestException
+    order.length = 0;
+    const res1 = await app.request('/test/bad');
+    const body1 = await res1.json();
+    expect(body1.handledBy).toBe('method');
+    expect(order).toEqual(['method']);
+
+    // Controller filter should handle NotFoundException (method filter doesn't catch it)
+    order.length = 0;
+    const res2 = await app.request('/test/notfound');
+    const body2 = await res2.json();
+    expect(body2.handledBy).toBe('controller');
+    expect(order).toEqual(['controller']);
+
+    // Global filter should handle ForbiddenException (no method/controller filter catches it)
+    order.length = 0;
+    const res3 = await app.request('/test/other');
+    const body3 = await res3.json();
+    expect(body3.handledBy).toBe('global');
+    expect(order).toEqual(['global']);
+  });
+
+  test('should throw ForbiddenException when guard returns false', async () => {
+    class DenyGuard implements CanActivate {
+      canActivate(): boolean {
+        return false;
+      }
+    }
+
+    @Catch(ForbiddenException)
+    class ForbiddenFilter implements ExceptionFilter<ForbiddenException> {
+      catch(exception: ForbiddenException) {
+        return {
+          status: 403,
+          customForbidden: true,
+          message: exception.message,
+        };
+      }
+    }
+
+    @Controller('/test')
+    class TestController {
+      @UseFilters(ForbiddenFilter)
+      @UseGuards(DenyGuard)
+      @Get()
+      findAll() {
+        return { data: 'secret' };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+    const body = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(body.customForbidden).toBe(true);
+    expect(body.message).toBe('Forbidden');
+  });
+
+  test('should return 500 for unhandled errors when no filter catches', async () => {
+    @Controller('/test')
+    class TestController {
+      @Get()
+      findAll() {
+        throw new Error('Unexpected error');
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+    const body = await res.json();
+
+    expect(res.status).toBe(500);
+    expect(body.statusCode).toBe(500);
+    expect(body.message).toBe('Internal Server Error');
+  });
+
+  test('should still handle ValidationError from pipes', async () => {
+    @Controller('/test')
+    class TestController {
+      @UsePipes(ParseIntPipe)
+      @Get()
+      findAll(@Query('id') id: number) {
+        return { id };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test?id=invalid');
+    const body = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(body.message).toContain('Validation failed');
+  });
+
+  test('should handle error thrown by filter itself', async () => {
+    @Catch(NotFoundException)
+    class BrokenFilter implements ExceptionFilter {
+      catch(): never {
+        throw new Error('Filter crashed!');
+      }
+    }
+
+    @Controller('/test')
+    class TestController {
+      @UseFilters(BrokenFilter)
+      @Get()
+      findAll() {
+        throw new NotFoundException('Not found');
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+    const body = await res.json();
+
+    // When filter throws, fall through to default HttpException handler
+    // The original NotFoundException still gets handled properly
+    expect(res.status).toBe(404);
+    expect(body.statusCode).toBe(404);
+    expect(body.message).toBe('Not found');
+  });
+
+  test('should return 500 when filter throws and original error is not HttpException', async () => {
+    @Catch(Error)
+    class BrokenFilter implements ExceptionFilter {
+      catch(): never {
+        throw new Error('Filter crashed!');
+      }
+    }
+
+    @Controller('/test')
+    class TestController {
+      @UseFilters(BrokenFilter)
+      @Get()
+      findAll() {
+        throw new Error('Random error');
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+    const body = await res.json();
+
+    // When filter throws and original error is not HttpException,
+    // fall through to default 500 handler
+    expect(res.status).toBe(500);
+    expect(body.statusCode).toBe(500);
+    expect(body.message).toBe('Internal Server Error');
+  });
+
+  test('should resolve filter from DI container when registered', async () => {
+    // A service that the filter depends on
+    class LogService {
+      logs: string[] = [];
+      log(msg: string) {
+        this.logs.push(msg);
+      }
+    }
+
+    @Catch(NotFoundException)
+    class LoggingFilter implements ExceptionFilter {
+      constructor(private logService: LogService) {}
+
+      catch(exception: NotFoundException) {
+        this.logService.log(`Caught: ${exception.message}`);
+        return {
+          status: 404,
+          logged: true,
+          message: exception.message,
+        };
+      }
+    }
+
+    @Controller('/test')
+    class TestController {
+      @UseFilters(LoggingFilter)
+      @Get()
+      findAll() {
+        throw new NotFoundException('Resource missing');
+      }
+    }
+
+    // Register the service and filter with the container
+    const logService = new LogService();
+    container.register({ token: LogService, useValue: logService });
+    container.register(LoggingFilter);
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+    const body = await res.json();
+
+    expect(res.status).toBe(404);
+    expect(body.logged).toBe(true);
+    expect(body.message).toBe('Resource missing');
+    expect(logService.logs).toContain('Caught: Resource missing');
   });
 });

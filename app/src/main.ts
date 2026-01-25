@@ -1,20 +1,25 @@
 import 'reflect-metadata';
 import {
+  BadRequestException,
   Body,
   type CallHandler,
   type CanActivate,
+  Catch,
   Controller,
   DefaultValuePipe,
   Delete,
+  type ExceptionFilter,
   type ExecutionContext,
   Get,
   Headers,
+  HttpException,
   Inject,
   Injectable,
   InjectionToken,
   Module,
   NestFactory,
   type NestInterceptor,
+  NotFoundException,
   Param,
   ParseIntPipe,
   Patch,
@@ -22,6 +27,7 @@ import {
   Post,
   Put,
   Query,
+  UseFilters,
   UseGuards,
   UseInterceptors,
   UsePipes,
@@ -72,12 +78,51 @@ class Logger {
 class SharedModule {}
 
 // =============================================================================
+// Exception Filters - Custom error handling
+// =============================================================================
+
+/**
+ * Exception filter for NotFoundException.
+ * Demonstrates custom error response formatting.
+ */
+@Catch(NotFoundException)
+class NotFoundExceptionFilter implements ExceptionFilter<NotFoundException> {
+  catch(exception: NotFoundException, _context: ExecutionContext) {
+    return {
+      status: 404,
+      error: 'Resource Not Found',
+      message: exception.message,
+      timestamp: new Date().toISOString(),
+    };
+  }
+}
+
+/**
+ * Exception filter that catches all HttpExceptions.
+ * Provides a consistent error response format.
+ */
+@Catch(HttpException)
+class HttpExceptionFilter implements ExceptionFilter<HttpException> {
+  catch(exception: HttpException, context: ExecutionContext) {
+    const request = context.getRequest();
+
+    return {
+      status: exception.getStatus(),
+      error: exception.name,
+      message: exception.message,
+      path: new URL(request.url).pathname,
+      timestamp: new Date().toISOString(),
+    };
+  }
+}
+
+// =============================================================================
 // Guards - Authentication and Authorization
 // =============================================================================
 
 /**
  * Guard that checks for Authorization header.
- * Demonstrates basic authentication pattern.
+ * When denied, throws ForbiddenException which can be caught by filters.
  */
 class AuthGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
@@ -86,7 +131,7 @@ class AuthGuard implements CanActivate {
 
     if (!authHeader) {
       console.log('[AuthGuard] No authorization header - access denied');
-      return false;
+      return false; // This will throw ForbiddenException
     }
 
     console.log('[AuthGuard] Authorization header present - access granted');
@@ -108,7 +153,7 @@ class AdminGuard implements CanActivate {
 
     if (!isAdmin) {
       console.log('[AdminGuard] Not an admin - access denied');
-      return false;
+      return false; // This will throw ForbiddenException
     }
 
     console.log('[AdminGuard] Admin access granted');
@@ -259,10 +304,12 @@ class UserService {
 }
 
 /**
- * User controller - handles HTTP requests
+ * User controller - handles HTTP requests.
+ * Demonstrates HttpException usage for error handling.
  */
 @Controller('/users')
 @Injectable()
+@UseFilters(NotFoundExceptionFilter)
 class UserController {
   constructor(private userService: UserService) {}
 
@@ -279,13 +326,16 @@ class UserController {
   findOne(@Param('id') id: string) {
     const user = this.userService.getUser(Number.parseInt(id, 10));
     if (!user) {
-      return { error: 'User not found', status: 404 };
+      throw new NotFoundException(`User with id ${id} not found`);
     }
     return user;
   }
 
   @Post()
   create(@Body() data: Omit<User, 'id'>) {
+    if (!data.name || !data.email) {
+      throw new BadRequestException('Name and email are required');
+    }
     return this.userService.createUser(data);
   }
 
@@ -293,7 +343,7 @@ class UserController {
   update(@Param('id') id: string, @Body() data: Partial<User>) {
     const user = this.userService.updateUser(Number.parseInt(id, 10), data);
     if (!user) {
-      return { error: 'User not found', status: 404 };
+      throw new NotFoundException(`User with id ${id} not found`);
     }
     return user;
   }
@@ -302,7 +352,7 @@ class UserController {
   partialUpdate(@Param('id') id: string, @Body() data: Partial<User>) {
     const user = this.userService.updateUser(Number.parseInt(id, 10), data);
     if (!user) {
-      return { error: 'User not found', status: 404 };
+      throw new NotFoundException(`User with id ${id} not found`);
     }
     return user;
   }
@@ -311,7 +361,7 @@ class UserController {
   remove(@Param('id') id: string) {
     const deleted = this.userService.deleteUser(Number.parseInt(id, 10));
     if (!deleted) {
-      return { error: 'User not found', status: 404 };
+      throw new NotFoundException(`User with id ${id} not found`);
     }
     return null; // 204 No Content
   }
@@ -426,7 +476,7 @@ class ProductService {
 }
 
 /**
- * Product controller - demonstrates pipes
+ * Product controller - demonstrates pipes and exception handling
  */
 @Controller('/products')
 @Injectable()
@@ -447,13 +497,14 @@ class ProductController {
   /**
    * GET /products/:id
    * Uses ParseIntPipe to convert id to number
+   * Throws NotFoundException if product doesn't exist
    */
   @Get('/:id')
   @UsePipes(ParseIntPipe)
   findOne(@Param('id') id: number) {
     const product = this.productService.findById(id);
     if (!product) {
-      return { error: 'Product not found', status: 404 };
+      throw new NotFoundException(`Product with id ${id} not found`);
     }
     return product;
   }
@@ -471,12 +522,13 @@ class ProductController {
   /**
    * GET /products/search?q=laptop
    * Uses TrimPipe to clean up search query
+   * Throws BadRequestException if query is missing
    */
   @Get('/search')
   @UsePipes(TrimPipe)
   search(@Query('q') query: string) {
     if (!query) {
-      return { error: 'Search query required', status: 400 };
+      throw new BadRequestException('Search query is required');
     }
     return this.productService.search(query);
   }
@@ -530,10 +582,11 @@ class AdminService {
 }
 
 /**
- * Admin controller - demonstrates guards and interceptors.
+ * Admin controller - demonstrates guards, interceptors, and exception filters.
  *
  * - All routes require authentication (AuthGuard on controller)
  * - All routes are logged (LoggingInterceptor on controller)
+ * - All HttpExceptions are formatted by HttpExceptionFilter
  * - /admin/secrets requires admin role (AdminGuard on method)
  * - /admin/stats wraps response (TransformInterceptor on method)
  */
@@ -541,6 +594,7 @@ class AdminService {
 @Injectable()
 @UseGuards(AuthGuard)
 @UseInterceptors(LoggingInterceptor)
+@UseFilters(HttpExceptionFilter)
 class AdminController {
   constructor(private adminService: AdminService) {}
 
@@ -559,6 +613,7 @@ class AdminController {
    * GET /admin/secrets
    * Requires: Authorization header with 'admin'
    * Demonstrates stacking guards: AuthGuard + AdminGuard
+   * Guard failure throws ForbiddenException, caught by HttpExceptionFilter
    */
   @Get('/secrets')
   @UseGuards(AdminGuard)
@@ -630,8 +685,8 @@ async function main() {
   console.log('Available endpoints:');
   console.log('  GET    /health            - Health check');
   console.log('  GET    /users             - List all users');
-  console.log('  GET    /users/:id         - Get user by ID');
-  console.log('  POST   /users             - Create user');
+  console.log('  GET    /users/:id         - Get user by ID (throws NotFoundException)');
+  console.log('  POST   /users             - Create user (throws BadRequestException)');
   console.log('  PUT    /users/:id         - Update user');
   console.log('  PATCH  /users/:id         - Partial update');
   console.log('  DELETE /users/:id         - Delete user');
@@ -648,8 +703,17 @@ async function main() {
   console.log(
     '  curl -X POST http://localhost:3000/products -H "Content-Type: application/json" -d \'{"name":"Widget","price":29.99}\''
   );
+  console.log('\nException handling demo:');
+  console.log('  # NotFoundException with custom filter (404):');
+  console.log('  curl http://localhost:3000/users/999');
+  console.log('  # BadRequestException (400):');
+  console.log('  curl http://localhost:3000/products/search');
+  console.log('  # ValidationError from ZodValidationPipe (400):');
+  console.log(
+    '  curl -X POST http://localhost:3000/products -H "Content-Type: application/json" -d \'{}\''
+  );
   console.log('\nGuards & Interceptors demo:');
-  console.log('  # Without auth (403 Forbidden):');
+  console.log('  # Without auth (403 Forbidden via ForbiddenException):');
   console.log('  curl http://localhost:3000/admin/stats');
   console.log('  # With auth (200 OK + transformed response):');
   console.log('  curl -H "Authorization: Bearer token123" http://localhost:3000/admin/stats');
