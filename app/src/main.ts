@@ -20,6 +20,10 @@ import {
   NestFactory,
   type NestInterceptor,
   NotFoundException,
+  type OnApplicationBootstrap,
+  type OnApplicationShutdown,
+  type OnModuleDestroy,
+  type OnModuleInit,
   Param,
   ParseIntPipe,
   Patch,
@@ -60,11 +64,29 @@ const APP_CONFIG = new InjectionToken<{ port: number }>('APP_CONFIG', {
 // =============================================================================
 
 /**
- * Logger service
+ * Logger service - demonstrates lifecycle hooks
  */
 @Injectable()
-class Logger {
+class Logger
+  implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy, OnApplicationShutdown
+{
   private prefix = '[App]';
+
+  onModuleInit(): void {
+    console.log('[Logger] onModuleInit - Logger initialized');
+  }
+
+  onApplicationBootstrap(): void {
+    console.log('[Logger] onApplicationBootstrap - Application ready');
+  }
+
+  onModuleDestroy(): void {
+    console.log('[Logger] onModuleDestroy - Cleaning up...');
+  }
+
+  onApplicationShutdown(signal?: string): void {
+    console.log(`[Logger] onApplicationShutdown - Shutdown complete (signal: ${signal ?? 'none'})`);
+  }
 
   log(message: string): void {
     console.log(`${this.prefix} ${new Date().toISOString()} - ${message}`);
@@ -657,14 +679,20 @@ class AppModule {}
 // =============================================================================
 
 async function main() {
-  console.log('\n🚀 NestBun HTTP Demo (with Modules)\n');
+  console.log('\n🚀 NestBun HTTP Demo (with Modules & Lifecycle Hooks)\n');
   console.log('='.repeat(50));
 
-  // Create app using NestFactory
-  const { app, container, router } = await NestFactory.createWithContainer(AppModule);
+  // Create app using NestFactory - this will call OnModuleInit and OnApplicationBootstrap hooks
+  const app = await NestFactory.create(AppModule);
 
-  // Get config
-  const config = container.resolve(APP_CONFIG);
+  // Enable graceful shutdown - will call OnModuleDestroy and OnApplicationShutdown on SIGTERM/SIGINT
+  app.enableShutdownHooks();
+
+  // Get config from container
+  const config = app.get(APP_CONFIG);
+
+  // Get router for introspection
+  const router = app.getRouter();
 
   console.log('\n📦 Registered controllers:');
   router.getControllers().forEach((ctrl) => {
@@ -674,13 +702,10 @@ async function main() {
     });
   });
 
-  console.log(`\n🌐 Starting server on http://localhost:${config.port}\n`);
+  // Start server using app.listen() - the new API!
+  await app.listen(config.port);
 
-  // Start server
-  Bun.serve({
-    port: config.port,
-    fetch: app.fetch,
-  });
+  console.log(`\n🌐 Server running at ${app.getUrl()}\n`);
 
   console.log('Available endpoints:');
   console.log('  GET    /health            - Health check');
@@ -720,8 +745,10 @@ async function main() {
   console.log('  # Admin-only route (403 without admin token):');
   console.log('  curl -H "Authorization: Bearer token123" http://localhost:3000/admin/secrets');
   console.log('  # Admin-only route (200 with admin token):');
+  console.log('  curl -H "Authorization: Bearer admin-token" http://localhost:3000/admin/secrets');
+  console.log('\nLifecycle hooks demo:');
   console.log(
-    '  curl -H "Authorization: Bearer admin-token" http://localhost:3000/admin/secrets\n'
+    '  Press Ctrl+C to trigger graceful shutdown and see OnModuleDestroy/OnApplicationShutdown\n'
   );
 }
 

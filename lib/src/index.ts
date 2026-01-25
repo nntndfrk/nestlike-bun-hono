@@ -1,8 +1,9 @@
 import 'reflect-metadata';
 
+export type { INestApplication, ListenOptions } from './application';
+export { NestApplication } from './application';
 // Re-export constants
 export { HttpMethod, METADATA_KEYS, ParamType, Scope } from './constants';
-
 // Re-export container
 export type {
   InjectableOptions,
@@ -20,7 +21,6 @@ export {
   InjectionToken,
   isInjectable,
 } from './container';
-
 // Re-export errors (HTTP exceptions)
 export {
   BadGatewayException,
@@ -43,10 +43,8 @@ export {
   UnprocessableEntityException,
   UnsupportedMediaTypeException,
 } from './errors';
-
-// Re-export factory
+// Re-export factory and application
 export { NestFactory } from './factory';
-
 // Re-export HTTP
 export type {
   ControllerMetadata,
@@ -77,6 +75,21 @@ export {
   Req,
   Router,
 } from './http';
+// Re-export lifecycle hooks
+export type {
+  BeforeApplicationShutdown,
+  OnApplicationBootstrap,
+  OnApplicationShutdown,
+  OnModuleDestroy,
+  OnModuleInit,
+} from './lifecycle';
+export {
+  hasBeforeApplicationShutdown,
+  hasOnApplicationBootstrap,
+  hasOnApplicationShutdown,
+  hasOnModuleDestroy,
+  hasOnModuleInit,
+} from './lifecycle';
 
 // Re-export module system
 export type { ModuleMetadata, ModuleOptions } from './module';

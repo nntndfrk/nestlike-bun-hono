@@ -26,7 +26,7 @@ export interface ModuleOptions {
    * Providers to export from this module.
    * Exported providers become available to modules that import this module.
    */
-  exports?: Array<Type | InjectionToken>;
+  exports?: Array<Type | InjectionToken<unknown>>;
 }
 
 /**
@@ -40,5 +40,5 @@ export interface ModuleMetadata {
   /** Imported modules */
   imports: Type[];
   /** Exported providers */
-  exports: Array<Type | InjectionToken>;
+  exports: Array<Type | InjectionToken<unknown>>;
 }

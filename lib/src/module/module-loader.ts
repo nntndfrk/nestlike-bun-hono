@@ -11,6 +11,7 @@ import { getModuleMetadata, isModule } from './decorators';
  * - Provider registration to Container
  * - Export tracking for cross-module access
  * - Controller collection for Router registration
+ * - Instance tracking for lifecycle hooks
  */
 export class ModuleLoader {
   /** Set of processed modules (to prevent duplicate processing) */
@@ -21,6 +22,9 @@ export class ModuleLoader {
 
   /** All collected controllers from all modules */
   private collectedControllers: Type[] = [];
+
+  /** All registered provider tokens (in registration order) */
+  private registeredProviders: Token[] = [];
 
   /** Cache for module exports (prevents rebuilding on each access) */
   private moduleExportsCache = new Map<Type, Set<Token>>();
@@ -116,21 +120,24 @@ export class ModuleLoader {
   }
 
   /**
-   * Register a provider with the container
+   * Register a provider with the container and track it for lifecycle hooks
    */
   private registerProvider(provider: Type | ProviderOptions): void {
     if (typeof provider === 'function') {
       // Class provider - only register if not already registered
       if (!this.container.has(provider)) {
         this.container.register(provider);
+        this.registeredProviders.push(provider);
       }
     } else {
       // Provider options - check by token to prevent duplicates
-      const token = provider.token ?? provider.useClass;
+      const token = provider.token;
       if (token && !this.container.has(token)) {
         this.container.register(provider);
+        this.registeredProviders.push(token);
       } else if (!token) {
         // Fallback for edge cases - register if we can't determine token
+        // This handles useValue/useFactory providers without explicit token
         this.container.register(provider);
       }
     }
@@ -140,7 +147,7 @@ export class ModuleLoader {
    * Build a set of exported tokens from this module
    */
   private buildExportSet(
-    exports: Array<Type | InjectionToken>,
+    exports: Array<Type | InjectionToken<unknown>>,
     providers: Array<Type | ProviderOptions>,
     importedProviders: Set<Token> = new Set()
   ): Set<Token> {
@@ -184,5 +191,49 @@ export class ModuleLoader {
    */
   getProcessedModules(): Type[] {
     return [...this.processedModules];
+  }
+
+  /**
+   * Get all registered provider tokens (in registration order)
+   */
+  getRegisteredProviders(): Token[] {
+    return [...this.registeredProviders];
+  }
+
+  /**
+   * Resolve and return all provider instances.
+   * Used for invoking lifecycle hooks.
+   *
+   * Instances are resolved in registration order, which follows
+   * the depth-first module loading order.
+   */
+  resolveAllInstances(): unknown[] {
+    const instances: unknown[] = [];
+
+    // Resolve providers in registration order
+    for (const token of this.registeredProviders) {
+      try {
+        const instance = this.container.resolve(token);
+        instances.push(instance);
+      } catch {
+        // Skip tokens that can't be resolved (e.g., factory providers with missing deps)
+        // This shouldn't happen in a properly configured app
+      }
+    }
+
+    // Also resolve controllers (they're not in providers but need lifecycle hooks)
+    for (const controller of this.collectedControllers) {
+      try {
+        const instance = this.container.resolve(controller);
+        // Avoid duplicates (controller might also be in providers)
+        if (!instances.includes(instance)) {
+          instances.push(instance);
+        }
+      } catch {
+        // Skip controllers that can't be resolved
+      }
+    }
+
+    return instances;
   }
 }

@@ -304,36 +304,27 @@ export class Router {
     // Get parameter metadata for this method (once, at build time)
     const paramMetadata = getParamMetadata(controller, route.methodName);
 
-    // Collect pipes for this method: global → controller → method
-    const methodPipes = getAllPipesForMethod(controller, route.methodName);
-    const pipes: PipeTransform[] = [
-      ...this.globalPipes,
-      ...methodPipes.map((p) => this.instantiatePipe(p)),
-    ];
-
-    // Collect guards for this method: global → controller → method
-    const methodGuards = getAllGuardsForMethod(controller, route.methodName);
-    const guards: CanActivate[] = [
-      ...this.globalGuards,
-      ...methodGuards.map((g) => this.instantiateGuard(g)),
-    ];
-
-    // Collect interceptors for this method: global → controller → method
-    const methodInterceptors = getAllInterceptorsForMethod(controller, route.methodName);
-    const interceptors: NestInterceptor[] = [
-      ...this.globalInterceptors,
-      ...methodInterceptors.map((i) => this.instantiateInterceptor(i)),
-    ];
-
-    // Collect filters for this method: method → controller → global
-    // (closest to handler first)
-    const methodFilters = getAllFiltersForMethod(controller, route.methodName);
-    const filters: ExceptionFilter[] = [
-      ...methodFilters.map((f) => this.instantiateFilter(f)),
-      ...this.globalFilters,
-    ];
+    // Pre-instantiate method-level middleware at build time for performance
+    const methodPipes = getAllPipesForMethod(controller, route.methodName).map((p) =>
+      this.instantiatePipe(p)
+    );
+    const methodGuards = getAllGuardsForMethod(controller, route.methodName).map((g) =>
+      this.instantiateGuard(g)
+    );
+    const methodInterceptors = getAllInterceptorsForMethod(controller, route.methodName).map((i) =>
+      this.instantiateInterceptor(i)
+    );
+    const methodFilters = getAllFiltersForMethod(controller, route.methodName).map((f) =>
+      this.instantiateFilter(f)
+    );
 
     return async (c: Context) => {
+      // Combine global + method middleware at request time
+      // This allows useGlobalPipes/Guards/etc. to work after NestFactory.create()
+      const pipes: PipeTransform[] = [...this.globalPipes, ...methodPipes];
+      const guards: CanActivate[] = [...this.globalGuards, ...methodGuards];
+      const interceptors: NestInterceptor[] = [...this.globalInterceptors, ...methodInterceptors];
+      const filters: ExceptionFilter[] = [...methodFilters, ...this.globalFilters];
       // Create execution context (needed for both success and error paths)
       const executionContext = this.createExecutionContext(c, controller, route);
 

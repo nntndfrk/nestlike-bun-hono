@@ -1,4 +1,5 @@
 import type { Hono } from 'hono';
+import { NestApplication } from './application';
 import type { Type } from './container';
 import { Container } from './container';
 import { Router } from './http';
@@ -16,21 +17,25 @@ import { ModuleLoader } from './module';
  * class AppModule {}
  *
  * const app = await NestFactory.create(AppModule);
- *
- * Bun.serve({
- *   port: 3000,
- *   fetch: app.fetch,
- * });
+ * await app.listen(3000);
  * ```
  */
 export const NestFactory = {
   /**
    * Create a new application from a root module.
    *
+   * This method:
+   * 1. Creates the DI container
+   * 2. Loads all modules (depth-first)
+   * 3. Registers all providers
+   * 4. Calls OnModuleInit hooks
+   * 5. Registers controllers and builds routes
+   * 6. Calls OnApplicationBootstrap hooks
+   *
    * @param rootModule - The root module class decorated with @Module()
-   * @returns A Hono app instance ready to serve
+   * @returns A NestApplication instance ready to listen
    */
-  async create(rootModule: Type): Promise<Hono> {
+  async create(rootModule: Type): Promise<NestApplication> {
     // Create container and router
     const container = new Container();
     const router = new Router(container);
@@ -39,30 +44,55 @@ export const NestFactory = {
     const loader = new ModuleLoader(container, router);
     loader.load(rootModule);
 
-    // Build and return the Hono app
-    return router.build();
+    // Build the Hono app
+    const honoApp = router.build();
+
+    // Create application instance
+    const app = new NestApplication(honoApp, container, router);
+
+    // Resolve all provider instances for lifecycle hooks
+    const instances = loader.resolveAllInstances();
+    app.setInstances(instances);
+
+    // Call OnModuleInit hooks
+    await app.callOnModuleInit();
+
+    // Call OnApplicationBootstrap hooks
+    await app.callOnApplicationBootstrap();
+
+    return app;
   },
 
   /**
-   * Create a new application with access to the container.
-   * Useful when you need to resolve providers manually.
+   * Create a new application and return just the Hono app.
+   * This is a convenience method for simple use cases or testing.
    *
    * @param rootModule - The root module class decorated with @Module()
-   * @returns Object containing the app, container, and router
+   * @returns The underlying Hono app instance
+   * @deprecated Use `create()` and `app.getHonoApp()` instead for full lifecycle support
+   */
+  async createHonoApp(rootModule: Type): Promise<Hono> {
+    const app = await this.create(rootModule);
+    return app.getHonoApp();
+  },
+
+  /**
+   * Create a new application with access to internal components.
+   * Useful when you need to resolve providers manually or inspect the application.
+   *
+   * @param rootModule - The root module class decorated with @Module()
+   * @returns The NestApplication with exposed container and router
    */
   async createWithContainer(rootModule: Type): Promise<{
-    app: Hono;
+    app: NestApplication;
     container: Container;
     router: Router;
   }> {
-    const container = new Container();
-    const router = new Router(container);
-    const loader = new ModuleLoader(container, router);
-
-    loader.load(rootModule);
-
-    const app = router.build();
-
-    return { app, container, router };
+    const app = await this.create(rootModule);
+    return {
+      app,
+      container: app.getContainer(),
+      router: app.getRouter(),
+    };
   },
 };

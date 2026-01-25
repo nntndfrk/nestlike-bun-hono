@@ -49,6 +49,12 @@ A minimal NestJS-like framework built with Bun and Hono, featuring IoC/DI, decor
 - **Built-in Filter** - `AllExceptionsFilter` for consistent error responses
 - **Filter Execution Order** - Method → Controller → Global
 
+### Application & Lifecycle
+- **NestApplication** - Application wrapper with `app.listen()`, `app.close()`, `app.get()`
+- **Lifecycle Hooks** - `OnModuleInit`, `OnApplicationBootstrap`, `OnModuleDestroy`, `OnApplicationShutdown`
+- **Graceful Shutdown** - `app.enableShutdownHooks()` for SIGTERM/SIGINT handling
+- **Global Middleware** - `app.useGlobalPipes()`, `app.useGlobalGuards()`, etc.
+
 ## Project Structure
 
 ```
@@ -58,13 +64,15 @@ nest-bun/
 │       ├── container/      # IoC container & DI decorators
 │       ├── http/           # Router, controllers & route decorators
 │       ├── module/         # Module system & loader
-│       ├── pipeline/       # Pipes for validation & transformation
+│       ├── pipeline/       # Pipes, guards, interceptors, filters
+│       ├── lifecycle/      # Lifecycle hook interfaces & guards
+│       ├── application.ts  # NestApplication wrapper
 │       ├── factory.ts      # NestFactory bootstrap
 │       ├── constants.ts    # Metadata keys, enums
 │       └── index.ts        # Public exports
 ├── app/                    # Demo application
 │   └── src/
-│       ├── main.ts         # App with modules & pipes
+│       ├── main.ts         # App with modules & lifecycle hooks
 │       └── main.test.ts    # E2E tests
 ├── biome.json              # Linter/formatter config
 └── lefthook.yml            # Git hooks (pre-commit)
@@ -152,10 +160,12 @@ class AppModule {}
 // Bootstrap
 const app = await NestFactory.create(AppModule);
 
-Bun.serve({
-  port: 3000,
-  fetch: app.fetch,
-});
+// Enable graceful shutdown (optional)
+app.enableShutdownHooks();
+
+// Start the server
+await app.listen(3000);
+console.log(`Server running at ${app.getUrl()}`);
 ```
 
 ### Module Imports & Exports
@@ -579,9 +589,117 @@ class AuthGuard implements CanActivate {
   }
 }
 
-// Global filters
+// Global filters via router
 const { router } = await NestFactory.createWithContainer(AppModule);
 router.useGlobalFilters(new AllExceptionsFilter());
+
+// Or via application instance
+const app = await NestFactory.create(AppModule);
+app.useGlobalFilters(new AllExceptionsFilter());
+```
+
+### Lifecycle Hooks
+
+```typescript
+import {
+  Injectable,
+  Module,
+  NestFactory,
+  OnModuleInit,
+  OnApplicationBootstrap,
+  OnModuleDestroy,
+  OnApplicationShutdown,
+} from '@nest-bun/core';
+
+// Service with lifecycle hooks
+@Injectable()
+class DatabaseService
+  implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy, OnApplicationShutdown
+{
+  private connection: Connection | null = null;
+
+  // Called when the module is initialized
+  async onModuleInit() {
+    console.log('Connecting to database...');
+    this.connection = await createConnection();
+  }
+
+  // Called after all modules are initialized, before listening
+  onApplicationBootstrap() {
+    console.log('Application ready, database connected');
+  }
+
+  // Called when close() is triggered (before server stops)
+  async onModuleDestroy() {
+    console.log('Closing database connection...');
+    await this.connection?.close();
+  }
+
+  // Called after server has stopped
+  onApplicationShutdown(signal?: string) {
+    console.log(`Shutdown complete (signal: ${signal ?? 'none'})`);
+  }
+}
+
+@Module({
+  providers: [DatabaseService],
+})
+class AppModule {}
+
+// Bootstrap with graceful shutdown
+const app = await NestFactory.create(AppModule);
+
+// Enable shutdown hooks - triggers lifecycle on SIGTERM/SIGINT
+app.enableShutdownHooks();
+
+await app.listen(3000);
+console.log(`Server at ${app.getUrl()}`);
+
+// Lifecycle execution order:
+// Startup:
+//   1. Modules loaded (depth-first)
+//   2. OnModuleInit hooks called (registration order)
+//   3. Routes built
+//   4. OnApplicationBootstrap hooks called
+//   5. Server starts listening
+//
+// Shutdown (SIGTERM/SIGINT or app.close()):
+//   1. BeforeApplicationShutdown hooks (reverse order)
+//   2. OnModuleDestroy hooks (reverse order)
+//   3. Server stops accepting connections
+//   4. Wait for in-flight requests to complete
+//   5. OnApplicationShutdown hooks (reverse order)
+```
+
+### Application API
+
+```typescript
+const app = await NestFactory.create(AppModule);
+
+// Configure global middleware (can be called after create)
+app.useGlobalPipes(new ValidationPipe());
+app.useGlobalGuards(new AuthGuard());
+app.useGlobalInterceptors(new LoggingInterceptor());
+app.useGlobalFilters(new AllExceptionsFilter());
+
+// Enable graceful shutdown on SIGTERM/SIGINT
+app.enableShutdownHooks(['SIGTERM', 'SIGINT']);
+
+// Resolve providers from the container
+const config = app.get(APP_CONFIG);
+const userService = app.get(UserService);
+
+// Start the server
+await app.listen(3000);
+console.log(`Server running at ${app.getUrl()}`);
+
+// Access internal components
+const honoApp = app.getHonoApp();  // Underlying Hono instance
+const container = app.getContainer(); // DI container
+const router = app.getRouter();    // Router instance
+
+// Programmatic shutdown
+await app.close();
 ```
 
 ### Execution Order
@@ -634,6 +752,9 @@ bun run lint:fix
 - [x] Guards (`@UseGuards`, `CanActivate`, `ExecutionContext`)
 - [x] Interceptors (`@UseInterceptors`, `NestInterceptor`, `CallHandler`)
 - [x] Exception filters (`@UseFilters`, `@Catch`, `ExceptionFilter`, `HttpException`)
+- [x] Application wrapper (`NestApplication`, `app.listen()`, `app.close()`)
+- [x] Lifecycle hooks (`OnModuleInit`, `OnApplicationBootstrap`, `OnModuleDestroy`, `OnApplicationShutdown`)
+- [x] Graceful shutdown (`app.enableShutdownHooks()`)
 
 ## License
 
