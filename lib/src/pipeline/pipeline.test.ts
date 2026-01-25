@@ -7,8 +7,28 @@ import { ParamType } from '../constants';
 import { Container } from '../container';
 import { Body, Controller, Get, Post, Query } from '../http/decorators';
 import { Router } from '../http/router';
-import { UsePipes, getAllPipesForMethod, getControllerPipes, getMethodPipes } from './decorators';
-import type { ArgumentMetadata, PipeTransform } from './types';
+import {
+  UseGuards,
+  UseInterceptors,
+  UsePipes,
+  getAllGuardsForMethod,
+  getAllInterceptorsForMethod,
+  getAllPipesForMethod,
+  getControllerGuards,
+  getControllerInterceptors,
+  getControllerPipes,
+  getMethodGuards,
+  getMethodInterceptors,
+  getMethodPipes,
+} from './decorators';
+import type {
+  ArgumentMetadata,
+  CallHandler,
+  CanActivate,
+  ExecutionContext,
+  NestInterceptor,
+  PipeTransform,
+} from './types';
 import {
   DefaultValuePipe,
   ParseBoolPipe,
@@ -516,5 +536,936 @@ describe('Router Pipe Integration', () => {
 
     expect(body.name).toBe('test');
     expect(body.transformed).toBe(true);
+  });
+});
+
+// =============================================================================
+// Guard Test Utilities
+// =============================================================================
+
+/**
+ * Guard that always allows access
+ */
+class AllowGuard implements CanActivate {
+  canActivate(): boolean {
+    return true;
+  }
+}
+
+/**
+ * Guard that always denies access
+ */
+class DenyGuard implements CanActivate {
+  canActivate(): boolean {
+    return false;
+  }
+}
+
+/**
+ * Guard that tracks canActivate calls
+ */
+class TrackerGuard implements CanActivate {
+  static calls: ExecutionContext[] = [];
+
+  static reset() {
+    TrackerGuard.calls = [];
+  }
+
+  canActivate(context: ExecutionContext): boolean {
+    TrackerGuard.calls.push(context);
+    return true;
+  }
+}
+
+/**
+ * Guard that checks for authorization header
+ */
+class AuthGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.getRequest();
+    const authHeader = request.headers.get('authorization');
+    return !!authHeader;
+  }
+}
+
+/**
+ * Async guard for testing Promise support
+ */
+class AsyncGuard implements CanActivate {
+  async canActivate(): Promise<boolean> {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return true;
+  }
+}
+
+// =============================================================================
+// Tests: @UseGuards Decorator
+// =============================================================================
+
+describe('@UseGuards Decorator', () => {
+  beforeEach(() => {
+    TrackerGuard.reset();
+  });
+
+  test('should store guards on controller class', () => {
+    @UseGuards(AllowGuard, AuthGuard)
+    @Controller('/test')
+    class TestController {}
+
+    const guards = getControllerGuards(TestController);
+
+    expect(guards).toHaveLength(2);
+    expect(guards[0]).toBe(AllowGuard);
+    expect(guards[1]).toBe(AuthGuard);
+  });
+
+  test('should store guards on method', () => {
+    @Controller('/test')
+    class TestController {
+      @UseGuards(AuthGuard)
+      @Get()
+      findAll() {
+        return [];
+      }
+    }
+
+    const methodGuards = getMethodGuards(TestController, 'findAll');
+
+    expect(methodGuards).toHaveLength(1);
+    expect(methodGuards[0]).toBe(AuthGuard);
+  });
+
+  test('should combine controller and method guards', () => {
+    @UseGuards(AllowGuard)
+    @Controller('/test')
+    class TestController {
+      @UseGuards(AuthGuard)
+      @Get()
+      findAll() {
+        return [];
+      }
+    }
+
+    const allGuards = getAllGuardsForMethod(TestController, 'findAll');
+
+    expect(allGuards).toHaveLength(2);
+    expect(allGuards[0]).toBe(AllowGuard); // Controller guard first
+    expect(allGuards[1]).toBe(AuthGuard); // Method guard second
+  });
+
+  test('should work with guard instances', () => {
+    const guardInstance = new AllowGuard();
+
+    @Controller('/test')
+    class TestController {
+      @UseGuards(guardInstance)
+      @Get()
+      findAll() {
+        return [];
+      }
+    }
+
+    const guards = getMethodGuards(TestController, 'findAll');
+
+    expect(guards[0]).toBe(guardInstance);
+  });
+});
+
+// =============================================================================
+// Tests: Router Guard Integration
+// =============================================================================
+
+describe('Router Guard Integration', () => {
+  let container: Container;
+  let router: Router;
+
+  beforeEach(() => {
+    container = new Container();
+    router = new Router(container);
+    TrackerGuard.reset();
+  });
+
+  test('should execute global guards on all routes', async () => {
+    @Controller('/test')
+    class TestController {
+      @Get()
+      findAll() {
+        return { success: true };
+      }
+    }
+
+    router.useGlobalGuards(new TrackerGuard());
+    router.registerController(TestController);
+    const app = router.build();
+
+    await app.request('/test');
+
+    expect(TrackerGuard.calls).toHaveLength(1);
+  });
+
+  test('should provide ExecutionContext to guards', async () => {
+    @Controller('/test')
+    class TestController {
+      @Get()
+      findAll() {
+        return { success: true };
+      }
+    }
+
+    router.useGlobalGuards(new TrackerGuard());
+    router.registerController(TestController);
+    const app = router.build();
+
+    await app.request('/test');
+
+    expect(TrackerGuard.calls).toHaveLength(1);
+    const context = TrackerGuard.calls[0];
+
+    expect(context.getClass()).toBe(TestController);
+    expect(context.getHandler()).toBe('findAll');
+    expect(context.getRequest()).toBeInstanceOf(Request);
+    expect(context.getContext()).toBeDefined();
+  });
+
+  test('should return 403 when guard denies access', async () => {
+    @Controller('/test')
+    class TestController {
+      @UseGuards(DenyGuard)
+      @Get()
+      findAll() {
+        return { success: true };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.message).toBe('Forbidden');
+  });
+
+  test('should allow access when guard returns true', async () => {
+    @Controller('/test')
+    class TestController {
+      @UseGuards(AllowGuard)
+      @Get()
+      findAll() {
+        return { success: true };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+  });
+
+  test('should execute guards in order: global -> controller -> method', async () => {
+    const order: string[] = [];
+
+    class GlobalGuard implements CanActivate {
+      canActivate(): boolean {
+        order.push('global');
+        return true;
+      }
+    }
+
+    class ControllerGuard implements CanActivate {
+      canActivate(): boolean {
+        order.push('controller');
+        return true;
+      }
+    }
+
+    class MethodGuard implements CanActivate {
+      canActivate(): boolean {
+        order.push('method');
+        return true;
+      }
+    }
+
+    @UseGuards(ControllerGuard)
+    @Controller('/test')
+    class TestController {
+      @UseGuards(MethodGuard)
+      @Get()
+      findAll() {
+        return { success: true };
+      }
+    }
+
+    router.useGlobalGuards(new GlobalGuard());
+    router.registerController(TestController);
+    const app = router.build();
+
+    await app.request('/test');
+
+    expect(order).toEqual(['global', 'controller', 'method']);
+  });
+
+  test('should stop execution on first guard that denies', async () => {
+    const order: string[] = [];
+
+    class FirstGuard implements CanActivate {
+      canActivate(): boolean {
+        order.push('first');
+        return false; // Deny
+      }
+    }
+
+    class SecondGuard implements CanActivate {
+      canActivate(): boolean {
+        order.push('second');
+        return true;
+      }
+    }
+
+    @Controller('/test')
+    class TestController {
+      @UseGuards(FirstGuard, SecondGuard)
+      @Get()
+      findAll() {
+        order.push('handler');
+        return { success: true };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+
+    expect(res.status).toBe(403);
+    expect(order).toEqual(['first']); // Second guard and handler not called
+  });
+
+  test('should work with AuthGuard checking headers', async () => {
+    @Controller('/test')
+    class TestController {
+      @UseGuards(AuthGuard)
+      @Get()
+      findAll() {
+        return { success: true };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    // Without auth header - should fail
+    const res1 = await app.request('/test');
+    expect(res1.status).toBe(403);
+
+    // With auth header - should succeed
+    const res2 = await app.request('/test', {
+      headers: { Authorization: 'Bearer token123' },
+    });
+    expect(res2.status).toBe(200);
+  });
+
+  test('should support async guards', async () => {
+    @Controller('/test')
+    class TestController {
+      @UseGuards(AsyncGuard)
+      @Get()
+      findAll() {
+        return { success: true };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+
+    expect(res.status).toBe(200);
+  });
+});
+
+// =============================================================================
+// Interceptor Test Utilities
+// =============================================================================
+
+/**
+ * Interceptor that tracks calls and passes through
+ */
+class TrackerInterceptor implements NestInterceptor {
+  static beforeCalls: ExecutionContext[] = [];
+  static afterCalls: unknown[] = [];
+
+  static reset() {
+    TrackerInterceptor.beforeCalls = [];
+    TrackerInterceptor.afterCalls = [];
+  }
+
+  async intercept(context: ExecutionContext, next: CallHandler): Promise<unknown> {
+    TrackerInterceptor.beforeCalls.push(context);
+    const result = await next.handle();
+    TrackerInterceptor.afterCalls.push(result);
+    return result;
+  }
+}
+
+/**
+ * Interceptor that transforms the response
+ */
+class TransformInterceptor implements NestInterceptor {
+  async intercept(_context: ExecutionContext, next: CallHandler): Promise<unknown> {
+    const result = await next.handle();
+    return { data: result, wrapped: true };
+  }
+}
+
+/**
+ * Interceptor that can short-circuit (not call next)
+ */
+class CacheInterceptor implements NestInterceptor {
+  constructor(private cachedValue: unknown) {}
+
+  async intercept(): Promise<unknown> {
+    // Don't call next, return cached value
+    return this.cachedValue;
+  }
+}
+
+// =============================================================================
+// Tests: @UseInterceptors Decorator
+// =============================================================================
+
+describe('@UseInterceptors Decorator', () => {
+  beforeEach(() => {
+    TrackerInterceptor.reset();
+  });
+
+  test('should store interceptors on controller class', () => {
+    @UseInterceptors(TrackerInterceptor, TransformInterceptor)
+    @Controller('/test')
+    class TestController {}
+
+    const interceptors = getControllerInterceptors(TestController);
+
+    expect(interceptors).toHaveLength(2);
+    expect(interceptors[0]).toBe(TrackerInterceptor);
+    expect(interceptors[1]).toBe(TransformInterceptor);
+  });
+
+  test('should store interceptors on method', () => {
+    @Controller('/test')
+    class TestController {
+      @UseInterceptors(TransformInterceptor)
+      @Get()
+      findAll() {
+        return [];
+      }
+    }
+
+    const methodInterceptors = getMethodInterceptors(TestController, 'findAll');
+
+    expect(methodInterceptors).toHaveLength(1);
+    expect(methodInterceptors[0]).toBe(TransformInterceptor);
+  });
+
+  test('should combine controller and method interceptors', () => {
+    @UseInterceptors(TrackerInterceptor)
+    @Controller('/test')
+    class TestController {
+      @UseInterceptors(TransformInterceptor)
+      @Get()
+      findAll() {
+        return [];
+      }
+    }
+
+    const allInterceptors = getAllInterceptorsForMethod(TestController, 'findAll');
+
+    expect(allInterceptors).toHaveLength(2);
+    expect(allInterceptors[0]).toBe(TrackerInterceptor); // Controller first
+    expect(allInterceptors[1]).toBe(TransformInterceptor); // Method second
+  });
+
+  test('should work with interceptor instances', () => {
+    const interceptorInstance = new TransformInterceptor();
+
+    @Controller('/test')
+    class TestController {
+      @UseInterceptors(interceptorInstance)
+      @Get()
+      findAll() {
+        return [];
+      }
+    }
+
+    const interceptors = getMethodInterceptors(TestController, 'findAll');
+
+    expect(interceptors[0]).toBe(interceptorInstance);
+  });
+});
+
+// =============================================================================
+// Tests: Router Interceptor Integration
+// =============================================================================
+
+describe('Router Interceptor Integration', () => {
+  let container: Container;
+  let router: Router;
+
+  beforeEach(() => {
+    container = new Container();
+    router = new Router(container);
+    TrackerInterceptor.reset();
+  });
+
+  test('should execute global interceptors on all routes', async () => {
+    @Controller('/test')
+    class TestController {
+      @Get()
+      findAll() {
+        return { items: [1, 2, 3] };
+      }
+    }
+
+    router.useGlobalInterceptors(new TrackerInterceptor());
+    router.registerController(TestController);
+    const app = router.build();
+
+    await app.request('/test');
+
+    expect(TrackerInterceptor.beforeCalls).toHaveLength(1);
+    expect(TrackerInterceptor.afterCalls).toHaveLength(1);
+  });
+
+  test('should provide ExecutionContext to interceptors', async () => {
+    @Controller('/test')
+    class TestController {
+      @Get()
+      findAll() {
+        return { success: true };
+      }
+    }
+
+    router.useGlobalInterceptors(new TrackerInterceptor());
+    router.registerController(TestController);
+    const app = router.build();
+
+    await app.request('/test');
+
+    expect(TrackerInterceptor.beforeCalls).toHaveLength(1);
+    const context = TrackerInterceptor.beforeCalls[0];
+
+    expect(context.getClass()).toBe(TestController);
+    expect(context.getHandler()).toBe('findAll');
+    expect(context.getRequest()).toBeInstanceOf(Request);
+  });
+
+  test('should transform response with TransformInterceptor', async () => {
+    @Controller('/test')
+    class TestController {
+      @UseInterceptors(TransformInterceptor)
+      @Get()
+      findAll() {
+        return { items: [1, 2, 3] };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+    const body = await res.json();
+
+    expect(body.wrapped).toBe(true);
+    expect(body.data).toEqual({ items: [1, 2, 3] });
+  });
+
+  test('should execute interceptors in onion order', async () => {
+    const order: string[] = [];
+
+    class OuterInterceptor implements NestInterceptor {
+      async intercept(_ctx: ExecutionContext, next: CallHandler): Promise<unknown> {
+        order.push('outer-before');
+        const result = await next.handle();
+        order.push('outer-after');
+        return result;
+      }
+    }
+
+    class InnerInterceptor implements NestInterceptor {
+      async intercept(_ctx: ExecutionContext, next: CallHandler): Promise<unknown> {
+        order.push('inner-before');
+        const result = await next.handle();
+        order.push('inner-after');
+        return result;
+      }
+    }
+
+    @Controller('/test')
+    class TestController {
+      @UseInterceptors(OuterInterceptor, InnerInterceptor)
+      @Get()
+      findAll() {
+        order.push('handler');
+        return { success: true };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    await app.request('/test');
+
+    expect(order).toEqual([
+      'outer-before',
+      'inner-before',
+      'handler',
+      'inner-after',
+      'outer-after',
+    ]);
+  });
+
+  test('should allow interceptor to short-circuit (cache)', async () => {
+    let handlerCalled = false;
+
+    @Controller('/test')
+    class TestController {
+      @UseInterceptors(new CacheInterceptor({ cached: true }))
+      @Get()
+      findAll() {
+        handlerCalled = true;
+        return { fresh: true };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+    const body = await res.json();
+
+    expect(body.cached).toBe(true);
+    expect(handlerCalled).toBe(false);
+  });
+
+  test('should chain multiple transformations', async () => {
+    class AddAInterceptor implements NestInterceptor {
+      async intercept(_ctx: ExecutionContext, next: CallHandler): Promise<unknown> {
+        const result = (await next.handle()) as object;
+        return { ...result, a: true };
+      }
+    }
+
+    class AddBInterceptor implements NestInterceptor {
+      async intercept(_ctx: ExecutionContext, next: CallHandler): Promise<unknown> {
+        const result = (await next.handle()) as object;
+        return { ...result, b: true };
+      }
+    }
+
+    @Controller('/test')
+    class TestController {
+      @UseInterceptors(AddAInterceptor, AddBInterceptor)
+      @Get()
+      findAll() {
+        return { original: true };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test');
+    const body = await res.json();
+
+    expect(body.original).toBe(true);
+    expect(body.a).toBe(true);
+    expect(body.b).toBe(true);
+  });
+
+  test('should execute interceptors in order: global -> controller -> method', async () => {
+    const order: string[] = [];
+
+    class GlobalInterceptor implements NestInterceptor {
+      async intercept(_ctx: ExecutionContext, next: CallHandler): Promise<unknown> {
+        order.push('global-before');
+        const result = await next.handle();
+        order.push('global-after');
+        return result;
+      }
+    }
+
+    class ControllerInterceptor implements NestInterceptor {
+      async intercept(_ctx: ExecutionContext, next: CallHandler): Promise<unknown> {
+        order.push('controller-before');
+        const result = await next.handle();
+        order.push('controller-after');
+        return result;
+      }
+    }
+
+    class MethodInterceptor implements NestInterceptor {
+      async intercept(_ctx: ExecutionContext, next: CallHandler): Promise<unknown> {
+        order.push('method-before');
+        const result = await next.handle();
+        order.push('method-after');
+        return result;
+      }
+    }
+
+    @UseInterceptors(ControllerInterceptor)
+    @Controller('/test')
+    class TestController {
+      @UseInterceptors(MethodInterceptor)
+      @Get()
+      findAll() {
+        order.push('handler');
+        return { success: true };
+      }
+    }
+
+    router.useGlobalInterceptors(new GlobalInterceptor());
+    router.registerController(TestController);
+    const app = router.build();
+
+    await app.request('/test');
+
+    expect(order).toEqual([
+      'global-before',
+      'controller-before',
+      'method-before',
+      'handler',
+      'method-after',
+      'controller-after',
+      'global-after',
+    ]);
+  });
+});
+
+// =============================================================================
+// Tests: Combined Guards + Interceptors + Pipes
+// =============================================================================
+
+describe('Combined Guards, Interceptors, and Pipes', () => {
+  let container: Container;
+  let router: Router;
+
+  beforeEach(() => {
+    container = new Container();
+    router = new Router(container);
+    TrackerGuard.reset();
+    TrackerInterceptor.reset();
+    TrackerPipe.reset();
+  });
+
+  test('should execute in order: guards -> interceptors -> pipes -> handler', async () => {
+    const order: string[] = [];
+
+    class OrderGuard implements CanActivate {
+      canActivate(): boolean {
+        order.push('guard');
+        return true;
+      }
+    }
+
+    class OrderInterceptor implements NestInterceptor {
+      async intercept(_ctx: ExecutionContext, next: CallHandler): Promise<unknown> {
+        order.push('interceptor-before');
+        const result = await next.handle();
+        order.push('interceptor-after');
+        return result;
+      }
+    }
+
+    class OrderPipe implements PipeTransform {
+      transform(value: unknown): unknown {
+        order.push('pipe');
+        return value;
+      }
+    }
+
+    @Controller('/test')
+    class TestController {
+      @UseGuards(OrderGuard)
+      @UseInterceptors(OrderInterceptor)
+      @UsePipes(OrderPipe)
+      @Get()
+      findAll(@Query('q') q: string) {
+        order.push('handler');
+        return { q };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    await app.request('/test?q=test');
+
+    expect(order).toEqual(['guard', 'interceptor-before', 'pipe', 'handler', 'interceptor-after']);
+  });
+
+  test('should not run interceptors or pipes if guard denies', async () => {
+    const order: string[] = [];
+
+    class DenyingGuard implements CanActivate {
+      canActivate(): boolean {
+        order.push('guard');
+        return false;
+      }
+    }
+
+    class OrderInterceptor implements NestInterceptor {
+      async intercept(_ctx: ExecutionContext, next: CallHandler): Promise<unknown> {
+        order.push('interceptor');
+        return next.handle();
+      }
+    }
+
+    class OrderPipe implements PipeTransform {
+      transform(value: unknown): unknown {
+        order.push('pipe');
+        return value;
+      }
+    }
+
+    @Controller('/test')
+    class TestController {
+      @UseGuards(DenyingGuard)
+      @UseInterceptors(OrderInterceptor)
+      @UsePipes(OrderPipe)
+      @Get()
+      findAll(@Query('q') q: string) {
+        order.push('handler');
+        return { q };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test?q=test');
+
+    expect(res.status).toBe(403);
+    expect(order).toEqual(['guard']); // Only guard was called
+  });
+
+  test('should work with global, controller, and method level decorators', async () => {
+    const order: string[] = [];
+
+    class GlobalGuard implements CanActivate {
+      canActivate(): boolean {
+        order.push('global-guard');
+        return true;
+      }
+    }
+
+    class ControllerGuard implements CanActivate {
+      canActivate(): boolean {
+        order.push('controller-guard');
+        return true;
+      }
+    }
+
+    class GlobalInterceptor implements NestInterceptor {
+      async intercept(_ctx: ExecutionContext, next: CallHandler): Promise<unknown> {
+        order.push('global-interceptor-before');
+        const result = await next.handle();
+        order.push('global-interceptor-after');
+        return result;
+      }
+    }
+
+    class MethodInterceptor implements NestInterceptor {
+      async intercept(_ctx: ExecutionContext, next: CallHandler): Promise<unknown> {
+        order.push('method-interceptor-before');
+        const result = await next.handle();
+        order.push('method-interceptor-after');
+        return result;
+      }
+    }
+
+    class GlobalPipe implements PipeTransform {
+      transform(value: unknown): unknown {
+        order.push('global-pipe');
+        return value;
+      }
+    }
+
+    @UseGuards(ControllerGuard)
+    @Controller('/test')
+    class TestController {
+      @UseInterceptors(MethodInterceptor)
+      @Get()
+      findAll(@Query('q') q: string) {
+        order.push('handler');
+        return { q };
+      }
+    }
+
+    router.useGlobalGuards(new GlobalGuard());
+    router.useGlobalInterceptors(new GlobalInterceptor());
+    router.useGlobalPipes(new GlobalPipe());
+    router.registerController(TestController);
+    const app = router.build();
+
+    await app.request('/test?q=test');
+
+    expect(order).toEqual([
+      'global-guard',
+      'controller-guard',
+      'global-interceptor-before',
+      'method-interceptor-before',
+      'global-pipe',
+      'handler',
+      'method-interceptor-after',
+      'global-interceptor-after',
+    ]);
+  });
+
+  test('should handle interceptor transforming response with pipes applied', async () => {
+    @Controller('/test')
+    class TestController {
+      @UseInterceptors(TransformInterceptor)
+      @UsePipes(ParseIntPipe)
+      @Get()
+      findAll(@Query('id') id: number) {
+        return { id, type: typeof id };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test?id=42');
+    const body = await res.json();
+
+    expect(body.wrapped).toBe(true);
+    expect(body.data.id).toBe(42);
+    expect(body.data.type).toBe('number');
+  });
+
+  test('should return validation error even with interceptors', async () => {
+    @Controller('/test')
+    class TestController {
+      @UseInterceptors(TransformInterceptor)
+      @UsePipes(ParseIntPipe)
+      @Get()
+      findAll(@Query('id') id: number) {
+        return { id };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test?id=invalid');
+
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.message).toContain('Validation failed');
   });
 });

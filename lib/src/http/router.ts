@@ -2,8 +2,22 @@ import { type Context, Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { HttpMethod, ParamType } from '../constants';
 import type { Container, Type } from '../container';
-import { getAllPipesForMethod } from '../pipeline/decorators';
-import type { ArgumentMetadata, PipeTransform, PipeType } from '../pipeline/types';
+import {
+  getAllGuardsForMethod,
+  getAllInterceptorsForMethod,
+  getAllPipesForMethod,
+} from '../pipeline/decorators';
+import type {
+  ArgumentMetadata,
+  CallHandler,
+  CanActivate,
+  ExecutionContext,
+  GuardType,
+  InterceptorType,
+  NestInterceptor,
+  PipeTransform,
+  PipeType,
+} from '../pipeline/types';
 import { ValidationError } from '../pipeline/validation.pipe';
 import { getControllerMetadata, getParamMetadata, getRoutes, isController } from './decorators';
 import type { ControllerRegistration, ParamMetadata, RouteMetadata } from './types';
@@ -26,6 +40,8 @@ import type { ControllerRegistration, ParamMetadata, RouteMetadata } from './typ
 export class Router {
   private controllers: ControllerRegistration[] = [];
   private globalPipes: PipeTransform[] = [];
+  private globalGuards: CanActivate[] = [];
+  private globalInterceptors: NestInterceptor[] = [];
 
   constructor(private container: Container) {}
 
@@ -38,6 +54,32 @@ export class Router {
   useGlobalPipes(...pipes: PipeType[]): this {
     for (const pipe of pipes) {
       this.globalPipes.push(this.instantiatePipe(pipe));
+    }
+    return this;
+  }
+
+  /**
+   * Add global guards that apply to all routes.
+   * Global guards are executed before controller and method guards.
+   *
+   * @param guards - Guard classes or instances to add globally
+   */
+  useGlobalGuards(...guards: GuardType[]): this {
+    for (const guard of guards) {
+      this.globalGuards.push(this.instantiateGuard(guard));
+    }
+    return this;
+  }
+
+  /**
+   * Add global interceptors that apply to all routes.
+   * Global interceptors wrap controller and method interceptors.
+   *
+   * @param interceptors - Interceptor classes or instances to add globally
+   */
+  useGlobalInterceptors(...interceptors: InterceptorType[]): this {
+    for (const interceptor of interceptors) {
+      this.globalInterceptors.push(this.instantiateInterceptor(interceptor));
     }
     return this;
   }
@@ -58,6 +100,42 @@ export class Router {
 
     // Instantiate directly (pipes typically don't have dependencies)
     return new pipe();
+  }
+
+  /**
+   * Convert a guard class or instance to an instance.
+   */
+  private instantiateGuard(guard: GuardType): CanActivate {
+    // If it's already an instance, return it
+    if (typeof guard !== 'function') {
+      return guard;
+    }
+
+    // It's a class, try to resolve from container or instantiate
+    if (this.container.has(guard)) {
+      return this.container.resolve(guard);
+    }
+
+    // Instantiate directly
+    return new guard();
+  }
+
+  /**
+   * Convert an interceptor class or instance to an instance.
+   */
+  private instantiateInterceptor(interceptor: InterceptorType): NestInterceptor {
+    // If it's already an instance, return it
+    if (typeof interceptor !== 'function') {
+      return interceptor;
+    }
+
+    // It's a class, try to resolve from container or instantiate
+    if (this.container.has(interceptor)) {
+      return this.container.resolve(interceptor);
+    }
+
+    // Instantiate directly
+    return new interceptor();
   }
 
   /**
@@ -132,6 +210,51 @@ export class Router {
   }
 
   /**
+   * Create an execution context for the current request.
+   */
+  private createExecutionContext(
+    c: Context,
+    controller: Type,
+    route: RouteMetadata
+  ): ExecutionContext {
+    return {
+      getClass: () => controller,
+      getHandler: () => route.methodName,
+      getContext: <T = Context>() => c as T,
+      getRequest: () => c.req.raw,
+    };
+  }
+
+  /**
+   * Run the interceptor chain with the given core handler.
+   * Interceptors wrap the handler in an onion-like pattern.
+   */
+  private async runInterceptorChain(
+    interceptors: NestInterceptor[],
+    context: ExecutionContext,
+    coreHandler: () => Promise<unknown>
+  ): Promise<unknown> {
+    if (interceptors.length === 0) {
+      return coreHandler();
+    }
+
+    // Build the chain from inside out
+    // Last interceptor wraps the core handler, first interceptor wraps everything
+    let next: CallHandler = { handle: coreHandler };
+
+    for (let i = interceptors.length - 1; i >= 0; i--) {
+      const interceptor = interceptors[i];
+      const currentNext = next;
+
+      next = {
+        handle: () => interceptor.intercept(context, currentNext),
+      };
+    }
+
+    return next.handle();
+  }
+
+  /**
    * Create a request handler for a controller method
    */
   private createHandler(
@@ -149,8 +272,33 @@ export class Router {
       ...methodPipes.map((p) => this.instantiatePipe(p)),
     ];
 
+    // Collect guards for this method: global → controller → method
+    const methodGuards = getAllGuardsForMethod(controller, route.methodName);
+    const guards: CanActivate[] = [
+      ...this.globalGuards,
+      ...methodGuards.map((g) => this.instantiateGuard(g)),
+    ];
+
+    // Collect interceptors for this method: global → controller → method
+    const methodInterceptors = getAllInterceptorsForMethod(controller, route.methodName);
+    const interceptors: NestInterceptor[] = [
+      ...this.globalInterceptors,
+      ...methodInterceptors.map((i) => this.instantiateInterceptor(i)),
+    ];
+
     return async (c: Context) => {
       try {
+        // Create execution context
+        const executionContext = this.createExecutionContext(c, controller, route);
+
+        // 1. Run guards (fail-fast)
+        for (const guard of guards) {
+          const canActivate = await guard.canActivate(executionContext);
+          if (!canActivate) {
+            return c.json({ statusCode: 403, message: 'Forbidden' }, 403);
+          }
+        }
+
         // Get the method from the controller instance
         const method = (instance as Record<string | symbol, unknown>)[route.methodName];
 
@@ -158,11 +306,17 @@ export class Router {
           throw new Error(`Method ${String(route.methodName)} not found on controller`);
         }
 
-        // Extract arguments based on parameter decorators and run through pipes
-        const args = await this.extractArguments(c, paramMetadata, pipes);
+        // 2. Build core handler (pipes + handler execution)
+        const coreHandler = async () => {
+          // Extract arguments based on parameter decorators and run through pipes
+          const args = await this.extractArguments(c, paramMetadata, pipes);
 
-        // Call the controller method with extracted arguments
-        const result = await method.call(instance, ...args);
+          // Call the controller method with extracted arguments
+          return method.call(instance, ...args);
+        };
+
+        // 3. Run through interceptor chain
+        const result = await this.runInterceptorChain(interceptors, executionContext, coreHandler);
 
         // Handle different return types
         return this.createResponse(c, result);

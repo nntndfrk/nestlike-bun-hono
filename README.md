@@ -30,6 +30,18 @@ A minimal NestJS-like framework built with Bun and Hono, featuring IoC/DI, decor
 - **Custom Pipes** - Implement `PipeTransform` interface for custom logic
 - **Execution Order** - Global → Controller → Method pipe chain
 
+### Guards
+- **Access Control** - `@UseGuards()` decorator for authentication/authorization
+- **CanActivate Interface** - Return `true` to allow, `false` to deny (403 Forbidden)
+- **ExecutionContext** - Access request, handler, and controller info
+- **Execution Order** - Global → Controller → Method (fail-fast on first deny)
+
+### Interceptors
+- **Request/Response Interception** - `@UseInterceptors()` decorator
+- **NestInterceptor Interface** - Execute code before and after handler
+- **Response Transformation** - Wrap, modify, or cache responses
+- **Onion Pattern** - Interceptors wrap each other in execution order
+
 ## Project Structure
 
 ```
@@ -326,6 +338,155 @@ class ItemController {
 }
 ```
 
+### Guards (Authentication & Authorization)
+
+```typescript
+import {
+  UseGuards,
+  CanActivate,
+  ExecutionContext,
+  Controller,
+  Get,
+  Injectable,
+} from '@nest-bun/core';
+
+// Custom guard - checks for Authorization header
+class AuthGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.getRequest();
+    const authHeader = request.headers.get('authorization');
+    return !!authHeader; // Return false to deny (403 Forbidden)
+  }
+}
+
+// Guard that checks for admin role
+class AdminGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.getRequest();
+    const authHeader = request.headers.get('authorization');
+    return authHeader?.includes('admin') ?? false;
+  }
+}
+
+// Apply guards to controller (all routes require auth)
+@Controller('/admin')
+@UseGuards(AuthGuard)
+@Injectable()
+class AdminController {
+  @Get('/stats')
+  getStats() {
+    return { users: 100 };
+  }
+
+  // Stack guards - requires both AuthGuard AND AdminGuard
+  @Get('/secrets')
+  @UseGuards(AdminGuard)
+  getSecrets() {
+    return { secret: 'classified' };
+  }
+}
+
+// Async guards are supported
+class AsyncAuthGuard implements CanActivate {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context.getRequest();
+    const token = request.headers.get('authorization');
+    return await this.validateToken(token);
+  }
+
+  private async validateToken(token: string | null): Promise<boolean> {
+    // Validate token against database/API
+    return !!token;
+  }
+}
+```
+
+### Interceptors (Logging & Transformation)
+
+```typescript
+import {
+  UseInterceptors,
+  NestInterceptor,
+  ExecutionContext,
+  CallHandler,
+  Controller,
+  Get,
+  Injectable,
+} from '@nest-bun/core';
+
+// Logging interceptor - before/after handler execution
+class LoggingInterceptor implements NestInterceptor {
+  async intercept(context: ExecutionContext, next: CallHandler): Promise<unknown> {
+    const request = context.getRequest();
+    console.log(`--> ${request.method} ${request.url}`);
+
+    const start = Date.now();
+    const result = await next.handle(); // Call the handler
+    const duration = Date.now() - start;
+
+    console.log(`<-- ${request.method} ${request.url} (${duration}ms)`);
+    return result;
+  }
+}
+
+// Transform response - wrap in standard format
+class TransformInterceptor implements NestInterceptor {
+  async intercept(_context: ExecutionContext, next: CallHandler): Promise<unknown> {
+    const result = await next.handle();
+    return {
+      success: true,
+      data: result,
+      timestamp: new Date().toISOString(),
+    };
+  }
+}
+
+// Cache interceptor - short-circuit handler
+class CacheInterceptor implements NestInterceptor {
+  private cache = new Map<string, unknown>();
+
+  async intercept(context: ExecutionContext, next: CallHandler): Promise<unknown> {
+    const request = context.getRequest();
+    const key = request.url;
+
+    if (this.cache.has(key)) {
+      return this.cache.get(key); // Return cached, don't call handler
+    }
+
+    const result = await next.handle();
+    this.cache.set(key, result);
+    return result;
+  }
+}
+
+// Apply interceptors
+@Controller('/api')
+@UseInterceptors(LoggingInterceptor)
+@Injectable()
+class ApiController {
+  @Get('/data')
+  @UseInterceptors(TransformInterceptor)
+  getData() {
+    return { items: [1, 2, 3] };
+    // Response: { success: true, data: { items: [1, 2, 3] }, timestamp: '...' }
+  }
+}
+```
+
+### Execution Order
+
+The complete request pipeline executes in this order:
+
+```
+Request
+  → Guards (global → controller → method) - fail-fast on deny
+  → Interceptors before (global → controller → method)
+  → Pipes (global → controller → method)
+  → Handler
+  → Interceptors after (method → controller → global)
+  → Response
+```
+
 ## Development
 
 ```bash
@@ -358,9 +519,9 @@ bun run lint:fix
 - [x] Module system (`@Module`, imports/exports)
 - [x] `NestFactory.create()` bootstrap
 - [x] Pipes and validation (`@UsePipes`, `ZodValidationPipe`, built-in pipes)
-- [ ] Guards (`@UseGuard`, `CanActivate`)
-- [ ] Interceptors (`@UseInterceptor`)
-- [ ] Exception filters (`@Catch`)
+- [x] Guards (`@UseGuards`, `CanActivate`, `ExecutionContext`)
+- [x] Interceptors (`@UseInterceptors`, `NestInterceptor`, `CallHandler`)
+- [ ] Exception filters (`@Catch`, `ExceptionFilter`)
 
 ## License
 

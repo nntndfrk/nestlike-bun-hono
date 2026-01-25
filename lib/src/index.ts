@@ -55,10 +55,19 @@ export {
 // Re-export module system
 export type { ModuleMetadata, ModuleOptions } from './module';
 export { getModuleMetadata, isModule, Module, ModuleLoader } from './module';
-
 // Re-export pipeline (pipes)
+// Re-export pipeline (guards)
+// Re-export pipeline (interceptors)
 export type {
   ArgumentMetadata,
+  CallHandler,
+  CanActivate,
+  ExecutionContext,
+  GuardMetadata,
+  GuardType,
+  InterceptorMetadata,
+  InterceptorType,
+  NestInterceptor,
   PipeMetadata,
   PipeTransform,
   PipeType,
@@ -66,13 +75,21 @@ export type {
 } from './pipeline';
 export {
   DefaultValuePipe,
+  getAllGuardsForMethod,
+  getAllInterceptorsForMethod,
   getAllPipesForMethod,
+  getControllerGuards,
+  getControllerInterceptors,
   getControllerPipes,
+  getMethodGuards,
+  getMethodInterceptors,
   getMethodPipes,
   ParseBoolPipe,
   ParseFloatPipe,
   ParseIntPipe,
   RequiredPipe,
+  UseGuards,
+  UseInterceptors,
   UsePipes,
   ValidationError,
   ZodValidationPipe,

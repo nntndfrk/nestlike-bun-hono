@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { METADATA_KEYS } from '../constants';
-import type { PipeType } from './types';
+import type { GuardType, InterceptorType, PipeType } from './types';
 
 /**
  * Decorator that binds pipes to the scope of a controller or method.
@@ -96,4 +96,213 @@ export function getAllPipesForMethod(target: object, methodName: string | symbol
   const controllerPipes = getControllerPipes(target);
   const methodPipes = getMethodPipes(target, methodName);
   return [...controllerPipes, ...methodPipes];
+}
+
+// =============================================================================
+// Guards
+// =============================================================================
+
+/**
+ * Decorator that binds guards to the scope of a controller or method.
+ *
+ * Guards are executed BEFORE the route handler and can prevent access.
+ * Execution order: global → controller → method
+ *
+ * @param guards - Guard classes or instances to apply
+ *
+ * @example
+ * ```typescript
+ * // Apply to entire controller
+ * @Controller('/admin')
+ * @UseGuards(AuthGuard)
+ * class AdminController {
+ *   @Get()
+ *   getDashboard() { ... }
+ * }
+ *
+ * // Apply to specific method
+ * @Controller('/users')
+ * class UserController {
+ *   @Get('/profile')
+ *   @UseGuards(AuthGuard)
+ *   getProfile() { ... }
+ * }
+ *
+ * // Combine multiple guards (all must pass)
+ * @Get('/admin')
+ * @UseGuards(AuthGuard, RolesGuard)
+ * adminOnly() { ... }
+ * ```
+ */
+export function UseGuards(...guards: GuardType[]): ClassDecorator & MethodDecorator {
+  return (
+    // biome-ignore lint/complexity/noBannedTypes: ClassDecorator requires Function type
+    target: Function | object,
+    propertyKey?: string | symbol,
+    descriptor?: PropertyDescriptor
+  ) => {
+    if (propertyKey !== undefined && descriptor !== undefined) {
+      // Method decorator
+      const existingGuards: GuardType[] =
+        Reflect.getMetadata(METADATA_KEYS.GUARDS, target.constructor, propertyKey) || [];
+
+      Reflect.defineMetadata(
+        METADATA_KEYS.GUARDS,
+        [...existingGuards, ...guards],
+        target.constructor,
+        propertyKey
+      );
+    } else {
+      // Class decorator
+      const existingGuards: GuardType[] = Reflect.getMetadata(METADATA_KEYS.GUARDS, target) || [];
+
+      Reflect.defineMetadata(METADATA_KEYS.GUARDS, [...existingGuards, ...guards], target);
+    }
+  };
+}
+
+/**
+ * Get guards applied to a controller class.
+ *
+ * @param target - Controller class
+ * @returns Array of guard classes/instances
+ */
+export function getControllerGuards(target: object): GuardType[] {
+  return Reflect.getMetadata(METADATA_KEYS.GUARDS, target) || [];
+}
+
+/**
+ * Get guards applied to a specific method.
+ *
+ * @param target - Controller class
+ * @param methodName - Method name
+ * @returns Array of guard classes/instances
+ */
+export function getMethodGuards(target: object, methodName: string | symbol): GuardType[] {
+  return Reflect.getMetadata(METADATA_KEYS.GUARDS, target, methodName) || [];
+}
+
+/**
+ * Get all guards for a method, including controller-level guards.
+ * Returns guards in execution order: controller → method
+ *
+ * @param target - Controller class
+ * @param methodName - Method name
+ * @returns Array of guard classes/instances in execution order
+ */
+export function getAllGuardsForMethod(target: object, methodName: string | symbol): GuardType[] {
+  const controllerGuards = getControllerGuards(target);
+  const methodGuards = getMethodGuards(target, methodName);
+  return [...controllerGuards, ...methodGuards];
+}
+
+// =============================================================================
+// Interceptors
+// =============================================================================
+
+/**
+ * Decorator that binds interceptors to the scope of a controller or method.
+ *
+ * Interceptors can execute code before and after the handler.
+ * Execution order: global → controller → method (onion pattern)
+ *
+ * @param interceptors - Interceptor classes or instances to apply
+ *
+ * @example
+ * ```typescript
+ * // Apply to entire controller
+ * @Controller('/users')
+ * @UseInterceptors(LoggingInterceptor)
+ * class UserController {
+ *   @Get()
+ *   findAll() { ... }
+ * }
+ *
+ * // Apply to specific method
+ * @Controller('/users')
+ * class UserController {
+ *   @Get()
+ *   @UseInterceptors(CacheInterceptor)
+ *   findAll() { ... }
+ * }
+ *
+ * // Combine multiple interceptors
+ * @Get()
+ * @UseInterceptors(LoggingInterceptor, TransformInterceptor)
+ * findAll() { ... }
+ * ```
+ */
+export function UseInterceptors(
+  ...interceptors: InterceptorType[]
+): ClassDecorator & MethodDecorator {
+  return (
+    // biome-ignore lint/complexity/noBannedTypes: ClassDecorator requires Function type
+    target: Function | object,
+    propertyKey?: string | symbol,
+    descriptor?: PropertyDescriptor
+  ) => {
+    if (propertyKey !== undefined && descriptor !== undefined) {
+      // Method decorator
+      const existingInterceptors: InterceptorType[] =
+        Reflect.getMetadata(METADATA_KEYS.INTERCEPTORS, target.constructor, propertyKey) || [];
+
+      Reflect.defineMetadata(
+        METADATA_KEYS.INTERCEPTORS,
+        [...existingInterceptors, ...interceptors],
+        target.constructor,
+        propertyKey
+      );
+    } else {
+      // Class decorator
+      const existingInterceptors: InterceptorType[] =
+        Reflect.getMetadata(METADATA_KEYS.INTERCEPTORS, target) || [];
+
+      Reflect.defineMetadata(
+        METADATA_KEYS.INTERCEPTORS,
+        [...existingInterceptors, ...interceptors],
+        target
+      );
+    }
+  };
+}
+
+/**
+ * Get interceptors applied to a controller class.
+ *
+ * @param target - Controller class
+ * @returns Array of interceptor classes/instances
+ */
+export function getControllerInterceptors(target: object): InterceptorType[] {
+  return Reflect.getMetadata(METADATA_KEYS.INTERCEPTORS, target) || [];
+}
+
+/**
+ * Get interceptors applied to a specific method.
+ *
+ * @param target - Controller class
+ * @param methodName - Method name
+ * @returns Array of interceptor classes/instances
+ */
+export function getMethodInterceptors(
+  target: object,
+  methodName: string | symbol
+): InterceptorType[] {
+  return Reflect.getMetadata(METADATA_KEYS.INTERCEPTORS, target, methodName) || [];
+}
+
+/**
+ * Get all interceptors for a method, including controller-level interceptors.
+ * Returns interceptors in execution order: controller → method
+ *
+ * @param target - Controller class
+ * @param methodName - Method name
+ * @returns Array of interceptor classes/instances in execution order
+ */
+export function getAllInterceptorsForMethod(
+  target: object,
+  methodName: string | symbol
+): InterceptorType[] {
+  const controllerInterceptors = getControllerInterceptors(target);
+  const methodInterceptors = getMethodInterceptors(target, methodName);
+  return [...controllerInterceptors, ...methodInterceptors];
 }

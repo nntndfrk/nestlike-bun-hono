@@ -1,15 +1,20 @@
 import 'reflect-metadata';
 import {
   Body,
+  type CallHandler,
+  type CanActivate,
   Controller,
   DefaultValuePipe,
   Delete,
+  type ExecutionContext,
   Get,
+  Headers,
   Inject,
   Injectable,
   InjectionToken,
   Module,
   NestFactory,
+  type NestInterceptor,
   Param,
   ParseIntPipe,
   Patch,
@@ -17,6 +22,8 @@ import {
   Post,
   Put,
   Query,
+  UseGuards,
+  UseInterceptors,
   UsePipes,
   ZodValidationPipe,
 } from '@nest-bun/core';
@@ -63,6 +70,111 @@ class Logger {
   exports: [Logger],
 })
 class SharedModule {}
+
+// =============================================================================
+// Guards - Authentication and Authorization
+// =============================================================================
+
+/**
+ * Guard that checks for Authorization header.
+ * Demonstrates basic authentication pattern.
+ */
+class AuthGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.getRequest();
+    const authHeader = request.headers.get('authorization');
+
+    if (!authHeader) {
+      console.log('[AuthGuard] No authorization header - access denied');
+      return false;
+    }
+
+    console.log('[AuthGuard] Authorization header present - access granted');
+    return true;
+  }
+}
+
+/**
+ * Guard that checks for admin role.
+ * In a real app, this would validate JWT claims or check a database.
+ */
+class AdminGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.getRequest();
+    const authHeader = request.headers.get('authorization');
+
+    // Simplified: check if header contains 'admin'
+    const isAdmin = authHeader?.toLowerCase().includes('admin');
+
+    if (!isAdmin) {
+      console.log('[AdminGuard] Not an admin - access denied');
+      return false;
+    }
+
+    console.log('[AdminGuard] Admin access granted');
+    return true;
+  }
+}
+
+// =============================================================================
+// Interceptors - Logging and Response Transformation
+// =============================================================================
+
+/**
+ * Interceptor that logs request timing.
+ * Demonstrates before/after handler execution.
+ */
+class LoggingInterceptor implements NestInterceptor {
+  async intercept(context: ExecutionContext, next: CallHandler): Promise<unknown> {
+    const request = context.getRequest();
+    const method = request.method;
+    const url = request.url;
+    const start = Date.now();
+
+    console.log(`[LoggingInterceptor] --> ${method} ${url}`);
+
+    const result = await next.handle();
+
+    const duration = Date.now() - start;
+    console.log(`[LoggingInterceptor] <-- ${method} ${url} (${duration}ms)`);
+
+    return result;
+  }
+}
+
+/**
+ * Interceptor that wraps response in a standard format.
+ * Demonstrates response transformation.
+ */
+class TransformInterceptor implements NestInterceptor {
+  async intercept(_context: ExecutionContext, next: CallHandler): Promise<unknown> {
+    const result = await next.handle();
+
+    return {
+      success: true,
+      data: result,
+      timestamp: new Date().toISOString(),
+    };
+  }
+}
+
+/**
+ * Interceptor that adds timing information to the response.
+ */
+class TimingInterceptor implements NestInterceptor {
+  async intercept(_context: ExecutionContext, next: CallHandler): Promise<unknown> {
+    const start = Date.now();
+    const result = await next.handle();
+    const duration = Date.now() - start;
+
+    // If result is an object, add timing info
+    if (typeof result === 'object' && result !== null) {
+      return { ...result, _meta: { duration: `${duration}ms` } };
+    }
+
+    return result;
+  }
+}
 
 // =============================================================================
 // User Module - User management feature
@@ -378,11 +490,110 @@ class ProductController {
 class ProductModule {}
 
 // =============================================================================
+// Admin Module - Demonstrates Guards and Interceptors
+// =============================================================================
+
+/**
+ * Admin stats data
+ */
+interface AdminStats {
+  totalUsers: number;
+  totalProducts: number;
+  serverUptime: number;
+}
+
+/**
+ * Admin service
+ */
+@Injectable()
+class AdminService {
+  private startTime = Date.now();
+
+  constructor(private logger: Logger) {}
+
+  getStats(): AdminStats {
+    this.logger.log('Getting admin stats');
+    return {
+      totalUsers: 2,
+      totalProducts: 2,
+      serverUptime: Math.floor((Date.now() - this.startTime) / 1000),
+    };
+  }
+
+  getSecrets(): { apiKey: string; dbPassword: string } {
+    this.logger.log('Getting secrets (admin only)');
+    return {
+      apiKey: 'sk_test_abc123',
+      dbPassword: '********',
+    };
+  }
+}
+
+/**
+ * Admin controller - demonstrates guards and interceptors.
+ *
+ * - All routes require authentication (AuthGuard on controller)
+ * - All routes are logged (LoggingInterceptor on controller)
+ * - /admin/secrets requires admin role (AdminGuard on method)
+ * - /admin/stats wraps response (TransformInterceptor on method)
+ */
+@Controller('/admin')
+@Injectable()
+@UseGuards(AuthGuard)
+@UseInterceptors(LoggingInterceptor)
+class AdminController {
+  constructor(private adminService: AdminService) {}
+
+  /**
+   * GET /admin/stats
+   * Requires: Authorization header
+   * Response is wrapped by TransformInterceptor
+   */
+  @Get('/stats')
+  @UseInterceptors(TransformInterceptor)
+  getStats() {
+    return this.adminService.getStats();
+  }
+
+  /**
+   * GET /admin/secrets
+   * Requires: Authorization header with 'admin'
+   * Demonstrates stacking guards: AuthGuard + AdminGuard
+   */
+  @Get('/secrets')
+  @UseGuards(AdminGuard)
+  @UseInterceptors(TimingInterceptor)
+  getSecrets() {
+    return this.adminService.getSecrets();
+  }
+
+  /**
+   * GET /admin/profile
+   * Requires: Authorization header
+   * Shows the authorization header value
+   */
+  @Get('/profile')
+  getProfile(@Headers('authorization') auth: string) {
+    return {
+      authenticated: true,
+      token: `${auth?.substring(0, 20)}...`,
+    };
+  }
+}
+
+@Module({
+  imports: [SharedModule],
+  providers: [AdminService],
+  controllers: [AdminController],
+})
+class AdminModule {}
+
+// =============================================================================
 // App Module - Root module
 // =============================================================================
 
 @Module({
-  imports: [UserModule, HealthModule, ProductModule],
+  imports: [UserModule, HealthModule, ProductModule, AdminModule],
 })
 class AppModule {}
 
@@ -428,11 +639,25 @@ async function main() {
   console.log('  GET    /products/:id      - Get product by ID (ParseIntPipe)');
   console.log('  POST   /products          - Create product (ZodValidationPipe)');
   console.log('  GET    /products/search   - Search products (TrimPipe)');
+  console.log('  GET    /admin/stats       - Admin stats (AuthGuard + TransformInterceptor)');
+  console.log('  GET    /admin/secrets     - Admin secrets (AuthGuard + AdminGuard)');
+  console.log('  GET    /admin/profile     - Admin profile (AuthGuard)');
   console.log('\nTry:');
   console.log('  curl http://localhost:3000/users');
   console.log('  curl http://localhost:3000/products?limit=5');
   console.log(
-    '  curl -X POST http://localhost:3000/products -H "Content-Type: application/json" -d \'{"name":"Widget","price":29.99}\'\n'
+    '  curl -X POST http://localhost:3000/products -H "Content-Type: application/json" -d \'{"name":"Widget","price":29.99}\''
+  );
+  console.log('\nGuards & Interceptors demo:');
+  console.log('  # Without auth (403 Forbidden):');
+  console.log('  curl http://localhost:3000/admin/stats');
+  console.log('  # With auth (200 OK + transformed response):');
+  console.log('  curl -H "Authorization: Bearer token123" http://localhost:3000/admin/stats');
+  console.log('  # Admin-only route (403 without admin token):');
+  console.log('  curl -H "Authorization: Bearer token123" http://localhost:3000/admin/secrets');
+  console.log('  # Admin-only route (200 with admin token):');
+  console.log(
+    '  curl -H "Authorization: Bearer admin-token" http://localhost:3000/admin/secrets\n'
   );
 }
 
