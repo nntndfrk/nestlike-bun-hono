@@ -1,12 +1,4 @@
-import {
-  Controller,
-  Get,
-  Headers,
-  Injectable,
-  UseFilters,
-  UseGuards,
-  UseInterceptors,
-} from '@nest-bun/core';
+import { Controller, Get, Headers, UseFilters, UseGuards, UseInterceptors } from '@nest-bun/core';
 import {
   AdminGuard,
   AuthGuard,
@@ -27,7 +19,6 @@ import { AdminService, type AdminSecrets, type AdminStats } from './admin.servic
  * - /admin/stats wraps response (TransformInterceptor on method)
  */
 @Controller('/admin')
-@Injectable()
 @UseGuards(AuthGuard)
 @UseInterceptors(LoggingInterceptor)
 @UseFilters(HttpExceptionFilter)

@@ -1,4 +1,4 @@
-import { Controller, Get, Inject, Injectable, InjectionToken } from '@nest-bun/core';
+import { Controller, Get, Inject, InjectionToken } from '@nest-bun/core';
 
 /**
  * App configuration token.
@@ -20,7 +20,6 @@ export interface HealthCheckResponse {
  * Health controller - provides health check endpoint.
  */
 @Controller('/health')
-@Injectable()
 export class HealthController {
   constructor(@Inject(APP_CONFIG) private config: { port: number }) {}
 

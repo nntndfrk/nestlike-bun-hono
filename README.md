@@ -154,9 +154,8 @@ class UserService {
   }
 }
 
-// Controller
+// Controller (automatically injectable - no need for @Injectable())
 @Controller('/users')
-@Injectable()
 class UserController {
   constructor(private userService: UserService) {}
 
@@ -287,7 +286,6 @@ class TransientService {}
 
 ```typescript
 @Controller('/api')
-@Injectable()
 class ApiController {
   @Post('/data')
   handleData(
@@ -324,7 +322,6 @@ import { z } from 'zod';
 
 // Using built-in pipes
 @Controller('/products')
-@Injectable()
 class ProductController {
   @Get()
   @UsePipes(new DefaultValuePipe('10'))
@@ -353,7 +350,6 @@ const CreateProductSchema = z.object({
 });
 
 @Controller('/products')
-@Injectable()
 class ProductController {
   @Post()
   @UsePipes(new ZodValidationPipe(CreateProductSchema))
@@ -372,7 +368,6 @@ class TrimPipe implements PipeTransform<string, string> {
 // Controller-level pipes (apply to all methods)
 @Controller('/items')
 @UsePipes(TrimPipe)
-@Injectable()
 class ItemController {
   @Get()
   find(@Query('q') query: string) {
@@ -414,7 +409,6 @@ class AdminGuard implements CanActivate {
 // Apply guards to controller (all routes require auth)
 @Controller('/admin')
 @UseGuards(AuthGuard)
-@Injectable()
 class AdminController {
   @Get('/stats')
   getStats() {

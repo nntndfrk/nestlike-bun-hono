@@ -1,10 +1,13 @@
 import 'reflect-metadata';
-import { HttpMethod, METADATA_KEYS, ParamType } from '../constants';
+import { HttpMethod, METADATA_KEYS, ParamType, Scope } from '../constants';
 import type { ControllerOptions, ParamMetadata, RouteMetadata } from './types';
 
 /**
  * Marks a class as a controller.
  * Controllers handle incoming HTTP requests and return responses.
+ *
+ * This decorator automatically marks the class as injectable (like @Injectable()),
+ * so you don't need to use both decorators together.
  *
  * @param prefixOrOptions - Route prefix string or options object
  *
@@ -12,11 +15,13 @@ import type { ControllerOptions, ParamMetadata, RouteMetadata } from './types';
  * ```typescript
  * @Controller('/users')
  * class UserController {
+ *   constructor(private userService: UserService) {}
+ *
  *   @Get()
- *   findAll() { return []; }
+ *   findAll() { return this.userService.findAll(); }
  *
  *   @Get('/:id')
- *   findOne() { return {}; }
+ *   findOne(@Param('id') id: string) { return this.userService.findOne(id); }
  * }
  * ```
  */
@@ -28,7 +33,13 @@ export function Controller(prefixOrOptions?: string | ControllerOptions): ClassD
     // Normalize prefix - ensure it starts with / if not empty
     const normalizedPrefix = prefix && !prefix.startsWith('/') ? `/${prefix}` : prefix;
 
+    // Mark as controller
     Reflect.defineMetadata(METADATA_KEYS.CONTROLLER, { prefix: normalizedPrefix }, target);
+
+    // Also mark as injectable so DI works without needing @Injectable()
+    // Controllers are always singletons (one instance per module)
+    Reflect.defineMetadata(METADATA_KEYS.INJECTABLE, true, target);
+    Reflect.defineMetadata(METADATA_KEYS.SCOPE, Scope.SINGLETON, target);
   };
 }
 

@@ -4,7 +4,6 @@ import {
   Controller,
   DefaultValuePipe,
   Get,
-  Injectable,
   NotFoundException,
   Param,
   ParseIntPipe,
@@ -21,7 +20,6 @@ import { ProductService } from './products.service';
  * Product controller - demonstrates pipes and validation.
  */
 @Controller('/products')
-@Injectable()
 export class ProductController {
   constructor(private productService: ProductService) {}
 

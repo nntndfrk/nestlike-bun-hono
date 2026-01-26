@@ -4,7 +4,6 @@ import {
   Controller,
   Delete,
   Get,
-  Injectable,
   NotFoundException,
   Param,
   ParseIntPipe,
@@ -25,7 +24,6 @@ import { UserService } from './users.service';
  * Demonstrates CRUD operations, validation, and exception handling.
  */
 @Controller('/users')
-@Injectable()
 @UseFilters(NotFoundExceptionFilter)
 export class UserController {
   constructor(private userService: UserService) {}
