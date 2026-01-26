@@ -1,8 +1,4 @@
 import type { Server } from 'bun';
-
-/** Type alias for Bun server (generic requires type argument) */
-type BunServer = Server<unknown>;
-
 import type { Hono } from 'hono';
 import type { Container, Token } from './container';
 import type { Router } from './http';
@@ -14,6 +10,9 @@ import {
   hasOnModuleInit,
 } from './lifecycle';
 import type { FilterType, GuardType, InterceptorType, PipeType } from './pipeline';
+
+/** Type alias for Bun server (generic requires type argument) */
+type BunServer = Server<unknown>;
 
 /**
  * Options for NestApplication.listen()
@@ -117,11 +116,28 @@ export class NestApplication implements INestApplication {
   /** All provider instances that have been resolved (for lifecycle hooks) */
   private instances: unknown[] = [];
 
+  /** The built Hono app (lazily created) */
+  private honoApp: Hono | null = null;
+
+  /** Flag to track if routes have been built */
+  private routesBuilt = false;
+
   constructor(
-    private readonly honoApp: Hono,
     private readonly container: Container,
     private readonly router: Router
   ) {}
+
+  /**
+   * Build the Hono app if not already built.
+   * This is called lazily when needed (at listen() or fetch access).
+   */
+  private ensureRoutesBuild(): Hono {
+    if (!this.routesBuilt || !this.honoApp) {
+      this.honoApp = this.router.build();
+      this.routesBuilt = true;
+    }
+    return this.honoApp;
+  }
 
   /**
    * The Hono fetch handler. Use this with Bun.serve() or for testing.
@@ -136,7 +152,7 @@ export class NestApplication implements INestApplication {
    * ```
    */
   get fetch(): Hono['fetch'] {
-    return this.honoApp.fetch;
+    return this.ensureRoutesBuild().fetch;
   }
 
   /**
@@ -162,10 +178,13 @@ export class NestApplication implements INestApplication {
       throw new Error('Server is already running');
     }
 
+    // Build routes now (this allows global middleware to be registered before listen)
+    const honoApp = this.ensureRoutesBuild();
+
     this.server = Bun.serve({
       port,
       hostname,
-      fetch: this.honoApp.fetch,
+      fetch: honoApp.fetch,
     });
 
     console.log(`Application running on http://${hostname}:${port}`);
@@ -201,7 +220,7 @@ export class NestApplication implements INestApplication {
 
       // 3. Stop the server (allow in-flight requests to complete)
       if (this.server) {
-        this.server.stop(false); // false = wait for pending requests to complete
+        await this.server.stop(false); // false = wait for pending requests to complete
         this.server = null;
       }
 
@@ -304,9 +323,10 @@ export class NestApplication implements INestApplication {
 
   /**
    * Get the underlying Hono app instance.
+   * Note: This will build routes if not already built.
    */
   getHonoApp(): Hono {
-    return this.honoApp;
+    return this.ensureRoutesBuild();
   }
 
   /**

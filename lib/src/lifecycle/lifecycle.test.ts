@@ -90,7 +90,7 @@ describe('Lifecycle Hooks', () => {
       @Controller('/test')
       @Injectable()
       class TestController {
-        constructor(private _service: TestService) {}
+        constructor(_service: TestService) {}
 
         @Get()
         get() {
@@ -125,7 +125,7 @@ describe('Lifecycle Hooks', () => {
       @Controller('/test')
       @Injectable()
       class TestController {
-        constructor(private _service: TestService) {}
+        constructor(_service: TestService) {}
 
         @Get()
         get() {
@@ -157,7 +157,7 @@ describe('Lifecycle Hooks', () => {
 
       @Injectable()
       class DependentService implements OnModuleInit {
-        constructor(private _asyncService: AsyncService) {}
+        constructor(_asyncService: AsyncService) {}
         onModuleInit() {
           calls.push('dependentOnModuleInit');
         }
@@ -166,7 +166,7 @@ describe('Lifecycle Hooks', () => {
       @Controller('/test')
       @Injectable()
       class TestController {
-        constructor(private _service: DependentService) {}
+        constructor(_service: DependentService) {}
 
         @Get()
         get() {
@@ -199,7 +199,7 @@ describe('Lifecycle Hooks', () => {
 
       @Injectable()
       class ServiceB implements OnModuleInit {
-        constructor(private _serviceA: ServiceA) {}
+        constructor(_serviceA: ServiceA) {}
         onModuleInit() {
           calls.push('ServiceB');
         }
@@ -207,7 +207,7 @@ describe('Lifecycle Hooks', () => {
 
       @Injectable()
       class ServiceC implements OnModuleInit {
-        constructor(private _serviceB: ServiceB) {}
+        constructor(_serviceB: ServiceB) {}
         onModuleInit() {
           calls.push('ServiceC');
         }
@@ -216,7 +216,7 @@ describe('Lifecycle Hooks', () => {
       @Controller('/test')
       @Injectable()
       class TestController {
-        constructor(private _serviceC: ServiceC) {}
+        constructor(_serviceC: ServiceC) {}
 
         @Get()
         get() {
@@ -250,7 +250,7 @@ describe('Lifecycle Hooks', () => {
 
       @Injectable()
       class ServiceB implements OnModuleDestroy {
-        constructor(private _serviceA: ServiceA) {}
+        constructor(_serviceA: ServiceA) {}
         onModuleDestroy() {
           calls.push('ServiceB.onModuleDestroy');
         }
@@ -259,7 +259,7 @@ describe('Lifecycle Hooks', () => {
       @Controller('/test')
       @Injectable()
       class TestController {
-        constructor(private _serviceB: ServiceB) {}
+        constructor(_serviceB: ServiceB) {}
 
         @Get()
         get() {
@@ -297,7 +297,7 @@ describe('Lifecycle Hooks', () => {
       @Controller('/test')
       @Injectable()
       class TestController {
-        constructor(private _service: TestService) {}
+        constructor(_service: TestService) {}
 
         @Get()
         get() {
@@ -333,7 +333,7 @@ describe('Lifecycle Hooks', () => {
       @Controller('/test')
       @Injectable()
       class TestController {
-        constructor(private _service: TestService) {}
+        constructor(_service: TestService) {}
 
         @Get()
         get() {
@@ -365,7 +365,7 @@ describe('Lifecycle Hooks', () => {
       @Controller('/test')
       @Injectable()
       class TestController {
-        constructor(private _service: TestService) {}
+        constructor(_service: TestService) {}
 
         @Get()
         get() {
@@ -407,7 +407,7 @@ describe('Lifecycle Hooks', () => {
 
       @Injectable()
       class FeatureService implements OnModuleInit {
-        constructor(private _sharedService: SharedService) {}
+        constructor(_sharedService: SharedService) {}
         onModuleInit() {
           calls.push('FeatureService.onModuleInit');
         }
@@ -416,7 +416,7 @@ describe('Lifecycle Hooks', () => {
       @Controller('/test')
       @Injectable()
       class TestController {
-        constructor(private _featureService: FeatureService) {}
+        constructor(_featureService: FeatureService) {}
 
         @Get()
         get() {

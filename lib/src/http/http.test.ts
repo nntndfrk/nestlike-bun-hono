@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import 'reflect-metadata';
-import { ParamType } from '../constants';
+import { HttpMethod, ParamType } from '../constants';
 import { Container, Injectable } from '../container';
 import {
   Body,
@@ -68,8 +68,8 @@ describe('HTTP Decorators', () => {
 
       const routes = getRoutes(UserController);
       expect(routes).toHaveLength(2);
-      expect(routes[0]).toEqual({ method: 'get', path: '', methodName: 'findAll' });
-      expect(routes[1]).toEqual({ method: 'get', path: '/:id', methodName: 'findOne' });
+      expect(routes[0]).toEqual({ method: HttpMethod.GET, path: '', methodName: 'findAll' });
+      expect(routes[1]).toEqual({ method: HttpMethod.GET, path: '/:id', methodName: 'findOne' });
     });
 
     test('should store POST route metadata', () => {
@@ -80,7 +80,7 @@ describe('HTTP Decorators', () => {
       }
 
       const routes = getRoutes(UserController);
-      expect(routes[0]).toEqual({ method: 'post', path: '', methodName: 'create' });
+      expect(routes[0]).toEqual({ method: HttpMethod.POST, path: '', methodName: 'create' });
     });
 
     test('should store PUT route metadata', () => {
@@ -91,7 +91,7 @@ describe('HTTP Decorators', () => {
       }
 
       const routes = getRoutes(UserController);
-      expect(routes[0]).toEqual({ method: 'put', path: '/:id', methodName: 'update' });
+      expect(routes[0]).toEqual({ method: HttpMethod.PUT, path: '/:id', methodName: 'update' });
     });
 
     test('should store PATCH route metadata', () => {
@@ -102,7 +102,11 @@ describe('HTTP Decorators', () => {
       }
 
       const routes = getRoutes(UserController);
-      expect(routes[0]).toEqual({ method: 'patch', path: '/:id', methodName: 'partialUpdate' });
+      expect(routes[0]).toEqual({
+        method: HttpMethod.PATCH,
+        path: '/:id',
+        methodName: 'partialUpdate',
+      });
     });
 
     test('should store DELETE route metadata', () => {
@@ -113,7 +117,7 @@ describe('HTTP Decorators', () => {
       }
 
       const routes = getRoutes(UserController);
-      expect(routes[0]).toEqual({ method: 'delete', path: '/:id', methodName: 'remove' });
+      expect(routes[0]).toEqual({ method: HttpMethod.DELETE, path: '/:id', methodName: 'remove' });
     });
 
     test('should normalize paths without leading slash', () => {

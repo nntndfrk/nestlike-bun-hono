@@ -244,7 +244,7 @@ describe('NestApplication', () => {
       @Controller('/test')
       @Injectable()
       class TestController {
-        constructor(private _service: TestService) {}
+        constructor(_service: TestService) {}
 
         @Get()
         get() {

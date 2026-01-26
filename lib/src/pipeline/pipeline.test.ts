@@ -1,4 +1,3 @@
-// biome-ignore assist/source/organizeImports: ignore
 import 'reflect-metadata';
 
 import { beforeEach, describe, expect, test } from 'bun:test';
@@ -1897,7 +1896,7 @@ describe('Exception Filter HTTP Integration', () => {
 
     @Catch(BadRequestException)
     class MethodFilter implements ExceptionFilter {
-      catch(exception: BadRequestException) {
+      catch(_exception: BadRequestException) {
         order.push('method');
         return { status: 400, handledBy: 'method' };
       }
@@ -1905,7 +1904,7 @@ describe('Exception Filter HTTP Integration', () => {
 
     @Catch(NotFoundException)
     class ControllerFilter implements ExceptionFilter {
-      catch(exception: NotFoundException) {
+      catch(_exception: NotFoundException) {
         order.push('controller');
         return { status: 404, handledBy: 'controller' };
       }

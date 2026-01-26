@@ -44,11 +44,9 @@ export const NestFactory = {
     const loader = new ModuleLoader(container, router);
     loader.load(rootModule);
 
-    // Build the Hono app
-    const honoApp = router.build();
-
-    // Create application instance
-    const app = new NestApplication(honoApp, container, router);
+    // Create application instance (routes are built lazily when listen() or fetch is called)
+    // This allows global middleware to be registered after create() but before listen()
+    const app = new NestApplication(container, router);
 
     // Resolve all provider instances for lifecycle hooks
     const instances = loader.resolveAllInstances();

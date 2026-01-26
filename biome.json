@@ -5,6 +5,13 @@
     "clientKind": "git",
     "useIgnoreFile": true
   },
+  "assist": {
+    "actions": {
+      "source": {
+        "organizeImports": "off"
+      }
+    }
+  },
   "files": {
     "ignoreUnknown": true,
     "includes": ["**/*.ts", "**/*.json"]
@@ -24,7 +31,8 @@
       },
       "style": {
         "noNonNullAssertion": "warn",
-        "useConst": "error"
+        "useConst": "error",
+        "useImportType": "off"
       },
       "suspicious": {
         "noExplicitAny": "off"

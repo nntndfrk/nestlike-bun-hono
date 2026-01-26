@@ -70,9 +70,36 @@ nest-bun/
 │       ├── factory.ts      # NestFactory bootstrap
 │       ├── constants.ts    # Metadata keys, enums
 │       └── index.ts        # Public exports
-├── app/                    # Demo application
+├── app/                    # Demo application (NestJS-style structure)
 │   └── src/
-│       ├── main.ts         # App with modules & lifecycle hooks
+│       ├── main.ts         # Bootstrap entry point
+│       ├── app.module.ts   # Root module
+│       ├── common/         # Shared utilities
+│       │   ├── guards/     # AuthGuard, AdminGuard
+│       │   ├── interceptors/ # Logging, Transform, Timing
+│       │   ├── filters/    # Exception filters
+│       │   └── pipes/      # Custom pipes (TrimPipe)
+│       ├── shared/         # Shared services module
+│       │   ├── shared.module.ts
+│       │   └── logger.service.ts
+│       ├── users/          # Users feature module
+│       │   ├── users.module.ts
+│       │   ├── users.controller.ts
+│       │   ├── users.service.ts
+│       │   ├── users.repository.ts
+│       │   └── dto/
+│       ├── products/       # Products feature module
+│       │   ├── products.module.ts
+│       │   ├── products.controller.ts
+│       │   ├── products.service.ts
+│       │   └── dto/
+│       ├── admin/          # Admin feature module
+│       │   ├── admin.module.ts
+│       │   ├── admin.controller.ts
+│       │   └── admin.service.ts
+│       ├── health/         # Health check module
+│       │   ├── health.module.ts
+│       │   └── health.controller.ts
 │       └── main.test.ts    # E2E tests
 ├── biome.json              # Linter/formatter config
 └── lefthook.yml            # Git hooks (pre-commit)
@@ -100,7 +127,6 @@ bun run lint:fix
 ### Module-Based Application (Recommended)
 
 ```typescript
-import 'reflect-metadata';
 import {
   Module,
   Controller,
@@ -656,12 +682,16 @@ await app.listen(3000);
 console.log(`Server at ${app.getUrl()}`);
 
 // Lifecycle execution order:
-// Startup:
+// Startup (NestFactory.create):
 //   1. Modules loaded (depth-first)
-//   2. OnModuleInit hooks called (registration order)
-//   3. Routes built
+//   2. Providers registered
+//   3. OnModuleInit hooks called (registration order)
 //   4. OnApplicationBootstrap hooks called
-//   5. Server starts listening
+//
+// Startup (app.listen):
+//   5. Global middleware applied (pipes, guards, interceptors, filters)
+//   6. Routes built
+//   7. Server starts listening
 //
 // Shutdown (SIGTERM/SIGINT or app.close()):
 //   1. BeforeApplicationShutdown hooks (reverse order)
@@ -676,7 +706,9 @@ console.log(`Server at ${app.getUrl()}`);
 ```typescript
 const app = await NestFactory.create(AppModule);
 
-// Configure global middleware (can be called after create)
+// Configure global middleware (must be called BEFORE listen)
+// Routes are built lazily at listen() time, so global middleware
+// registered after create() but before listen() will be applied
 app.useGlobalPipes(new ValidationPipe());
 app.useGlobalGuards(new AuthGuard());
 app.useGlobalInterceptors(new LoggingInterceptor());
