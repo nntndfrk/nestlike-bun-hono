@@ -329,7 +329,10 @@ export class Router {
       const executionContext = this.createExecutionContext(c, controller, route);
 
       try {
-        // 1. Run guards (fail-fast)
+        // 1. Extract arguments and run through pipes FIRST (global -> controller -> method -> param)
+        const args = await this.extractArguments(c, paramMetadata, pipes);
+
+        // 2. THEN run guards (fail-fast)
         for (const guard of guards) {
           const canActivate = await guard.canActivate(executionContext);
           if (!canActivate) {
@@ -345,16 +348,10 @@ export class Router {
           throw new Error(`Method ${String(route.methodName)} not found on controller`);
         }
 
-        // 2. Build core handler (pipes + handler execution)
-        const coreHandler = async () => {
-          // Extract arguments based on parameter decorators and run through pipes
-          const args = await this.extractArguments(c, paramMetadata, pipes);
+        // 3. Build core handler (just the call, pipes already ran)
+        const coreHandler = async () => method.call(instance, ...args);
 
-          // Call the controller method with extracted arguments
-          return method.call(instance, ...args);
-        };
-
-        // 3. Run through interceptor chain
+        // 4. Run through interceptor chain
         const result = await this.runInterceptorChain(interceptors, executionContext, coreHandler);
 
         // Handle different return types
@@ -406,7 +403,7 @@ export class Router {
 
   /**
    * Extract arguments from the request context based on parameter metadata
-   * and run them through the pipe chain.
+   * and run them through the pipe chain (shared pipes then param-level pipes).
    */
   private async extractArguments(
     c: Context,
@@ -423,19 +420,24 @@ export class Router {
     const args: unknown[] = new Array(maxIndex + 1).fill(undefined);
 
     for (const param of paramMetadata) {
-      // Extract raw value
       let value = await this.extractParam(c, param);
 
-      // Run through pipe chain
-      if (pipes.length > 0) {
-        const metadata: ArgumentMetadata = {
-          type: param.type,
-          data: param.name,
-          metatype: undefined, // Could be enhanced with design:paramtypes metadata
-        };
+      const metadata: ArgumentMetadata = {
+        type: param.type,
+        data: param.name,
+        metatype: undefined,
+      };
 
-        for (const pipe of pipes) {
-          value = await pipe.transform(value, metadata);
+      // Run shared pipes (global -> controller -> method)
+      for (const pipe of pipes) {
+        value = await pipe.transform(value, metadata);
+      }
+
+      // Run param-level pipes (after shared pipes)
+      if (param.pipes && param.pipes.length > 0) {
+        for (const paramPipe of param.pipes) {
+          const pipeInstance = this.instantiatePipe(paramPipe as PipeType);
+          value = await pipeInstance.transform(value, metadata);
         }
       }
 

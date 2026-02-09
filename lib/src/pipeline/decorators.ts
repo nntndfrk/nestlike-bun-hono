@@ -63,6 +63,9 @@ export function UsePipes(...pipes: PipeType[]): ClassDecorator & MethodDecorator
   };
 }
 
+/** Alias for @UsePipes (single or multiple pipes). */
+export const UsePipe = UsePipes;
+
 /**
  * Get pipes applied to a controller class.
  *

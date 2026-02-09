@@ -1,6 +1,7 @@
 import type { Context } from 'hono';
 import type { HttpMethod, ParamType } from '../constants';
 import type { Type } from '../container';
+import type { PipeType } from '../pipeline/types';
 
 /**
  * Route metadata stored by HTTP method decorators
@@ -57,4 +58,6 @@ export interface ParamMetadata {
   type: ParamType;
   /** Optional: specific key to extract (e.g., 'id' for @Param('id')) */
   name?: string;
+  /** Optional: param-level pipes (run after global/controller/method pipes) */
+  pipes?: PipeType[];
 }
