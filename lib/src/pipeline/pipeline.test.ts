@@ -10,7 +10,7 @@ import {
   HttpException,
   NotFoundException,
 } from '../errors';
-import { Body, Controller, Get, Post, Query } from '../http/decorators';
+import { Body, Controller, Get, Param, Post, Query } from '../http/decorators';
 import { Router } from '../http/router';
 import {
   UseGuards,
@@ -1277,7 +1277,7 @@ describe('Combined Guards, Interceptors, and Pipes', () => {
     TrackerPipe.reset();
   });
 
-  test('should execute in order: guards -> interceptors -> pipes -> handler', async () => {
+  test('should execute in order: pipes -> guards -> interceptors -> handler', async () => {
     const order: string[] = [];
 
     class OrderGuard implements CanActivate {
@@ -1320,10 +1320,10 @@ describe('Combined Guards, Interceptors, and Pipes', () => {
 
     await app.request('/test?q=test');
 
-    expect(order).toEqual(['guard', 'interceptor-before', 'pipe', 'handler', 'interceptor-after']);
+    expect(order).toEqual(['pipe', 'guard', 'interceptor-before', 'handler', 'interceptor-after']);
   });
 
-  test('should not run interceptors or pipes if guard denies', async () => {
+  test('should run pipes but not interceptors if guard denies', async () => {
     const order: string[] = [];
 
     class DenyingGuard implements CanActivate {
@@ -1365,7 +1365,7 @@ describe('Combined Guards, Interceptors, and Pipes', () => {
     const res = await app.request('/test?q=test');
 
     expect(res.status).toBe(403);
-    expect(order).toEqual(['guard']); // Only guard was called
+    expect(order).toEqual(['pipe', 'guard']);
   });
 
   test('should work with global, controller, and method level decorators', async () => {
@@ -1430,11 +1430,11 @@ describe('Combined Guards, Interceptors, and Pipes', () => {
     await app.request('/test?q=test');
 
     expect(order).toEqual([
+      'global-pipe',
       'global-guard',
       'controller-guard',
       'global-interceptor-before',
       'method-interceptor-before',
-      'global-pipe',
       'handler',
       'method-interceptor-after',
       'global-interceptor-after',
@@ -1482,6 +1482,98 @@ describe('Combined Guards, Interceptors, and Pipes', () => {
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.message).toContain('Validation failed');
+  });
+
+  test('param-level pipes: @Param("id", ParseIntPipe) applies ParseIntPipe after shared pipes', async () => {
+    @Controller('/test')
+    class TestController {
+      @Get('/:id')
+      findOne(@Param('id', ParseIntPipe) id: number) {
+        return { id, type: typeof id };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test/42');
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.id).toBe(42);
+    expect(body.type).toBe('number');
+
+    const badRes = await app.request('/test/abc');
+    expect(badRes.status).toBe(400);
+  });
+
+  test('param-level pipes: execution order includes param pipes after method pipes', async () => {
+    const order: string[] = [];
+
+    class MethodPipe implements PipeTransform {
+      transform(value: unknown): unknown {
+        order.push('pipe:method');
+        return value;
+      }
+    }
+
+    class ParamPipe implements PipeTransform {
+      transform(value: unknown): unknown {
+        order.push('pipe:param');
+        return value;
+      }
+    }
+
+    @Controller('/test')
+    class TestController {
+      @UsePipes(MethodPipe)
+      @Get('/:id')
+      findOne(@Param('id', ParamPipe) id: string) {
+        order.push('handler');
+        return { id };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    await app.request('/test/123');
+
+    expect(order).toEqual(['pipe:method', 'pipe:param', 'handler']);
+  });
+
+  test('param-level pipes: multiple param pipes chain correctly', async () => {
+    const order: string[] = [];
+    class FirstPipe implements PipeTransform {
+      transform(value: unknown): unknown {
+        order.push('param-pipe-1');
+        return value;
+      }
+    }
+    class SecondPipe implements PipeTransform {
+      transform(value: unknown): unknown {
+        order.push('param-pipe-2');
+        return value;
+      }
+    }
+
+    @Controller('/test')
+    class TestController {
+      @Get('/:id')
+      findOne(@Param('id', FirstPipe, SecondPipe, ParseIntPipe) id: number) {
+        order.push('handler');
+        return { id, type: typeof id };
+      }
+    }
+
+    router.registerController(TestController);
+    const app = router.build();
+
+    const res = await app.request('/test/99');
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.id).toBe(99);
+    expect(body.type).toBe('number');
+    expect(order).toEqual(['param-pipe-1', 'param-pipe-2', 'handler']);
   });
 });
 

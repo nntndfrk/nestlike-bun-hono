@@ -13,6 +13,7 @@ export {
   getMethodPipes,
   UseGuards,
   UseInterceptors,
+  UsePipe,
   UsePipes,
 } from './decorators';
 // Exception Filters

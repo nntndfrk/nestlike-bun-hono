@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { HttpMethod, METADATA_KEYS, ParamType, Scope } from '../constants';
+import type { PipeType } from '../pipeline/types';
 import type { ControllerOptions, ParamMetadata, RouteMetadata } from './types';
 
 /**
@@ -178,31 +179,43 @@ export function getRoutes(target: object): RouteMetadata[] {
 
 /**
  * Creates a parameter decorator for extracting values from the request.
+ * Accepts optional name and/or param-level pipes: @Param('id', ParseIntPipe), @Body(ZodValidationPipe).
  *
  * @param type - Type of parameter extraction (BODY, QUERY, PARAM, etc.)
  */
 function createParamDecorator(type: ParamType) {
-  return (name?: string): ParameterDecorator => {
+  return (nameOrPipe?: string | PipeType, ...pipes: PipeType[]): ParameterDecorator => {
     return (target: object, propertyKey: string | symbol | undefined, parameterIndex: number) => {
       if (propertyKey === undefined) {
         throw new Error('Parameter decorators can only be used on method parameters');
       }
 
-      // Get the metadata key for this specific method
-      const metadataKey = `${METADATA_KEYS.PARAMS}:${String(propertyKey)}`;
+      // Determine name vs pipe from first argument
+      let name: string | undefined;
+      let allPipes: PipeType[];
 
-      // Get existing params or create new array
+      if (typeof nameOrPipe === 'string') {
+        name = nameOrPipe;
+        allPipes = pipes;
+      } else if (nameOrPipe !== undefined) {
+        name = undefined;
+        allPipes = [nameOrPipe, ...pipes];
+      } else {
+        name = undefined;
+        allPipes = pipes;
+      }
+
+      const metadataKey = `${METADATA_KEYS.PARAMS}:${String(propertyKey)}`;
       const existingParams: ParamMetadata[] =
         Reflect.getMetadata(metadataKey, target.constructor) || [];
 
-      // Add this parameter's metadata
       existingParams.push({
         index: parameterIndex,
         type,
         name,
+        ...(allPipes.length > 0 ? { pipes: allPipes } : {}),
       });
 
-      // Store updated metadata on the class
       Reflect.defineMetadata(metadataKey, existingParams, target.constructor);
     };
   };

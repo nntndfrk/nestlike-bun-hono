@@ -140,6 +140,7 @@ export {
   UseFilters,
   UseGuards,
   UseInterceptors,
+  UsePipe,
   UsePipes,
   ValidationError,
   ZodValidationPipe,
